@@ -48,7 +48,9 @@ export class CameraRig {
 
   constructor(options: CameraRigOptions) {
     this.baseFov = options.baseFov ?? 46;
-    const aspect = options.width / Math.max(options.height, 1);
+    const safeW = Number.isFinite(options.width) && options.width > 0 ? options.width : 1;
+    const safeH = Number.isFinite(options.height) && options.height > 0 ? options.height : 1;
+    const aspect = safeW / safeH;
 
     this.camera = new THREE.PerspectiveCamera(this.baseFov, aspect, 0.1, 145);
     if (aspect < 1.0) {
@@ -125,7 +127,18 @@ export class CameraRig {
   }
 
   public resize(width: number, height: number): void {
-    this.camera.aspect = width / Math.max(height, 1);
+    const safeW = Number.isFinite(width) && width > 0 ? width : 1;
+    const safeH = Number.isFinite(height) && height > 0 ? height : 1;
+    this.camera.aspect = safeW / safeH;
+    const effectiveBaseFov = this.getResponsiveBaseFov();
+    if (this.focusTarget) {
+      const rawFocusFov = this.focusTarget.fov ?? 39;
+      this.camera.fov = this.camera.aspect < 1.0
+        ? Math.min(62, rawFocusFov + (effectiveBaseFov - this.baseFov) * 0.75)
+        : rawFocusFov;
+    } else {
+      this.camera.fov = effectiveBaseFov;
+    }
     this.camera.updateProjectionMatrix();
   }
 
@@ -223,7 +236,10 @@ export class CameraRig {
         : rawFocusFov;
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, focusFov, 7.5, clampedDelta);
     } else {
-      const boostFov = Math.min(this.scrollVelocity * 2.8, 10.0);
+      const boostFov =
+        this.scrollVelocity > 0
+          ? Math.min(Math.pow(this.scrollVelocity * 0.35, 0.85) * 8.0, 10.0)
+          : 0.0;
       const targetFov = effectiveBaseFov + boostFov;
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 20.0, clampedDelta);
       if (this.scrollVelocity === 0 && Math.abs(this.camera.fov - effectiveBaseFov) < 0.3) {
@@ -289,12 +305,15 @@ export class CameraRig {
       this.steadicamPhase += clampedDelta * 1.15;
       const floatScale = 1.0 - this.focusBlendWeight * 0.7;
       floatX = Math.sin(this.steadicamPhase * 0.65) * 0.011 * floatScale;
-      floatY = Math.cos(this.steadicamPhase) * 0.014 * floatScale;
+      floatY =
+        (Math.cos(this.steadicamPhase) * 0.014 + Math.sin(this.steadicamPhase * 0.37) * 0.004) *
+        floatScale;
+      const lookBreathY = Math.sin(this.steadicamPhase * 0.45) * 0.003 * floatScale;
 
       // 4. Smooth LookAt Damping
       const lookAtDamp = 24.0;
       this.currentLookAt.x = THREE.MathUtils.damp(this.currentLookAt.x, this.targetLookAtPos.x + this.mouseParallax.x * 0.15, lookAtDamp, clampedDelta);
-      this.currentLookAt.y = THREE.MathUtils.damp(this.currentLookAt.y, this.targetLookAtPos.y + this.mouseParallax.y * 0.10, lookAtDamp, clampedDelta);
+      this.currentLookAt.y = THREE.MathUtils.damp(this.currentLookAt.y, this.targetLookAtPos.y + this.mouseParallax.y * 0.10 + lookBreathY, lookAtDamp, clampedDelta);
       this.currentLookAt.z = THREE.MathUtils.damp(this.currentLookAt.z, this.targetLookAtPos.z, lookAtDamp, clampedDelta);
     }
 

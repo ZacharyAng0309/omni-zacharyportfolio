@@ -1,23 +1,86 @@
-console.log(`
-================================================================================
-📋 ZACHARYPORTFOLIO TEST SCOPES SUMMARY (17 Test Suites Executed)
-================================================================================
-• SceneController.test.ts         : 6-Act Cinema Diorama & GLSL SkyDome, 5 inter-act portals, Steadicam banking/warp, SpatialLightBridge, 19 Focus Dolly shots, v24+ Persona kinematics, StarPress/Tome/Reactor/Compass alignment, GLB fallback suppression, zero VRAM leaks
-• ShippedGlbContract.test.ts      : Binary GLB JSON header verification for zachary_character.glb & act1_studio..act6_horizon (nodes, materials, morphs, budgets)
-• StylizedCharacterRig.test.ts    : Hierarchical bone rig, signature tech hoodie, titanium AR spectacles, parted curtain bangs, 12 postures & held trophy, walk locomotion & clean disposal
-• ArmCalibration.test.ts          : Mathematical radial wave physics, frequency/amplitude harmonics, strictly monotonic 3D trajectory progression
-• RapidInteractionsStress.test.tsx: 50+ rapid-interaction clicks across motion toggle, mobile nav, DiegeticHotspotLayer, SlideOverInspectionSheet, modals, filters & accordions
-• HeroSection.test.tsx            : Editorial headline, 4-column benchmark bar, CTA callbacks, Executive Keynote Dossier drawer, spatial avatar poses & mobile hierarchy
-• NavbarHUD.test.tsx              : Floating island HUD dock, 6-act nav items, mailto link, reduced-motion toggle, mobile backdrop scrim, scroll lock & Escape dismissal
-• CinemaTimelineHUD.test.tsx      : Interactive 6-act cinema timeline scrubber, 24fps SMPTE timecode display, chapter selection, hover slate preview, keyboard arrow scrubbing & quintic scroll
-• CareerTimelineSection.test.tsx  : Act 02 career milestones rendering, expand/collapse milestone details & rapid toggle resilience
-• AISolutionsSection.test.tsx     : Act 05 5 flagship case studies, inspect drawer callbacks, rapid card toggle resilience & Exploded Strata event dispatch
-• CredentialVaultSection.test.tsx : Act 03 credential rendering, category filter pills, HTTPS verification links & skill details toggle
-• ModalInspectionDrawer.test.tsx  : WCAG 2.2 AA focus trapping & recovery, ESC/backdrop dismissal, multi-drawer scroll lock, CaseStudyModal & PressModal
-• ActionCenterSection.test.tsx    : Executive mailto & CV links, LinkedIn/GitHub links, dispatch form confirmation, < 24H SLA radar beacon & clipboard copy/fallback
-• SummitSection.test.tsx          : Act 04 Summit championship narrative, Trophy Proof modal trigger, The Star canonical link & press citation accordions
-• ExternalLinksIntegrity.test.tsx : Security audit, HTTPS enforcement, canonical The Star / ACM SIGCHI / APU URLs, credential & case study link integrity
-• App.test.tsx                    : Full-viewport 3D spatial continuum, WhisperStageHUD, DiegeticHotspotLayer, SlideOverInspectionSheet, dispatch timer cleanup & raycasts
-• VisualCapture.test.ts           : Real-browser CDP visual capture across all 6 diorama acts, 1,200-particle wave field, DEF-01..11 metrics & 9 golden baselines (runs live CDP or skips when SKIP_CDP=1)
-================================================================================
-`.trim());
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const TEST_DIR = path.resolve(SCRIPT_DIR, '../src/test');
+
+const SUITE_DESCRIPTIONS = {
+  'SceneController.test.ts':
+    '6-Act Cinema Diorama, per-act lighting/fog/shadows, hover/tome/summit/soundscape wiring, 7-clip Companion state machine, hotspot clamping & zero VRAM leaks',
+  'ShippedGlbContract.test.ts':
+    'Binary GLB JSON contract verification for zachary_companion.glb (7 NLA clips, 4 morphs, budgets) & act1_studio..act6_horizon',
+  'StylizedCharacterRig.test.ts':
+    'Hierarchical bone rig, signature tech hoodie, titanium AR spectacles, parted curtain bangs, postures & clean disposal',
+  'ArmCalibration.test.ts':
+    'Mathematical radial wave physics, frequency/amplitude harmonics & monotonic 3D trajectory progression',
+  'ActScenes.test.ts':
+    'Act 1–6 setHoveredProp idempotency, GLB material isolation, Act2 cycleVolume, Act4 triggerSummitPulse & Act5 selectCore',
+  'CameraRig.test.ts':
+    'Immediate resize() FOV compensation, portrait/focus framing, transit boost FOV & reduced-motion determinism',
+  'CinemaSetsBuilder.test.ts':
+    'Inter-act portal smoothstep opacity fade, skybridge geometry & deterministic disposal',
+  'CinemaSkyShader.test.ts':
+    'Canonical station progress sky palette blending & reduced-motion shader time clamping',
+  'ParticleLattice.test.ts':
+    '1,200 KineticWaveField, 30,000 PersistentParticleLattice outer perimeter + act colors & 200 AmbientActMotes',
+  'SoundEngine.test.ts':
+    '3-voice lowpass ambient pad, smooth mute/unmute ramps, setActAtmosphere, playHoverTick & playActTransition',
+  'stationProgress.test.ts':
+    'Canonical station progress dwell plateaus, corridor smoothstep & isBackdropGroupVisible parity',
+  'assetUrl.test.ts':
+    'Canonical Vite asset URL resolution across dev and subpath builds',
+  'RapidInteractionsStress.test.tsx':
+    '50+ rapid-interaction clicks across motion toggle, mobile nav, DiegeticHotspotLayer, SlideOverInspectionSheet & modals',
+  'HeroSection.test.tsx':
+    'Editorial headline, benchmark bar, reduced-motion palette & executive keynote dossier',
+  'NavbarHUD.test.tsx':
+    'Floating island HUD dock, 6-act nav items, aria-current/aria-pressed, mobile focus trap & Escape dismissal',
+  'CinemaTimelineHUD.test.tsx':
+    'Interactive 6-act cinema timeline scrubber, 24fps SMPTE timecode, live FOV telemetry, chapter preview & keyboard scrubbing',
+  'M3HudComponents.test.tsx':
+    'WhisperStageHUD companion state cue, DiegeticHotspotLayer hit-slop/flip, SpatialStageControlDock & SlideOverInspectionSheet validation',
+  'CareerTimelineSection.test.tsx':
+    'Act 02 career milestones rendering, expand/collapse details & rapid toggle resilience',
+  'AISolutionsSection.test.tsx':
+    'Act 05 flagship case studies, inspect drawer callbacks & Exploded Strata event dispatch',
+  'CredentialVaultSection.test.tsx':
+    'Act 03 credential rendering, category filter pills & HTTPS verification links',
+  'ModalInspectionDrawer.test.tsx':
+    'WCAG 2.2 AA focus trapping & recovery, ESC/backdrop dismissal, CaseStudyModal & PressModal',
+  'ActionCenterSection.test.tsx':
+    'Executive mailto/CV/LinkedIn/GitHub links, dispatch confirmation & clipboard copy/fallback',
+  'SummitSection.test.tsx':
+    'Act 04 Summit championship narrative, Trophy Proof modal trigger & The Star press citations',
+  'ExternalLinksIntegrity.test.tsx':
+    'HTTPS enforcement, canonical The Star / ACM SIGCHI / APU URLs & credential link integrity',
+  'App.test.tsx':
+    'Full-viewport 3D spatial continuum, WhisperStageHUD, CinemaTimelineHUD FOV, DiegeticHotspotLayer & SlideOverInspectionSheet integration',
+  'VisualCapture.test.ts':
+    'Real-browser CDP visual capture across all 6 diorama acts, companion actions, mobile/desktop layouts & golden baselines',
+};
+
+const discoveredSuites = fs.existsSync(TEST_DIR)
+  ? fs
+      .readdirSync(TEST_DIR)
+      .filter((name) => /\.test\.[tj]sx?$/.test(name))
+      .sort((a, b) => a.localeCompare(b))
+  : Object.keys(SUITE_DESCRIPTIONS);
+
+const padWidth = Math.max(28, ...discoveredSuites.map((s) => s.length));
+const lines = discoveredSuites.map((name) => {
+  const desc = SUITE_DESCRIPTIONS[name] ?? 'Vitest unit/integration suite';
+  return `• ${name.padEnd(padWidth)}: ${desc}`;
+});
+
+console.log(
+  [
+    '',
+    '================================================================================',
+    `📋 ZACHARYPORTFOLIO TEST SCOPES SUMMARY (${discoveredSuites.length} Test Suites Configured)`,
+    '================================================================================',
+    ...lines,
+    '================================================================================',
+    '',
+  ].join('\n')
+);

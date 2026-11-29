@@ -46,6 +46,21 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
     });
   });
 
+  const [viewport, setViewport] = useState<{ width: number; height: number }>(() =>
+    typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : { width: 1280, height: 800 }
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   const lastHotspotsRef = useRef<ProjectedHotspot[]>(hotspots);
 
   useEffect(() => {
@@ -124,16 +139,25 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
         const isSelected = activeSubTargetId === hotspot.id;
         const pinNum = `0${idx + 1}`;
         const cam = controller?.getCamera?.();
-        const isPortrait = typeof cam?.aspect === 'number' ? cam.aspect < 1.0 : false;
+        const isPortrait =
+          typeof cam?.aspect === 'number'
+            ? cam.aspect < 1.0
+            : viewport.width < viewport.height || viewport.width < 640;
         if (isSheetOpen && (isPortrait || hotspot.xPercent > 54)) {
           return null;
         }
+        const clampedY = Math.max(14, hotspot.yPercent);
         const safeYPercent = isPortrait
-          ? Math.min(hotspot.yPercent, 54)
-          : hotspot.xPercent < 44 && hotspot.yPercent > 64
-            ? 62
-            : hotspot.yPercent;
-        const openLeft = hotspot.xPercent > 62;
+          ? Math.min(clampedY, 54)
+          : hotspot.xPercent < 44
+            ? Math.min(clampedY, 62)
+            : Math.min(clampedY, 74);
+        const openLeft =
+          viewport.width < 640
+            ? hotspot.xPercent > 48
+            : viewport.width < 768
+              ? hotspot.xPercent > 50
+              : hotspot.xPercent > 62;
 
         return (
           <button
@@ -148,7 +172,7 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
               top: `${safeYPercent}%`,
               transform: 'translate(-50%, -50%)',
             }}
-            className="pointer-events-auto absolute group w-6 h-6 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA] focus-visible:ring-offset-2 focus-visible:ring-offset-black/80 cursor-pointer"
+            className="pointer-events-auto absolute group w-11 h-11 flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA] focus-visible:ring-offset-2 focus-visible:ring-offset-black/80 cursor-pointer"
           >
             {/* Minimal Architectural Numbered Pin Marker with Magnetic Halo & AR Reticle Ticks */}
             <span className="relative flex items-center justify-center w-6 h-6">
@@ -194,21 +218,21 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
             {/* Hover & Keyboard-Focus Expandable Spatial Tag Anchored Off the Fixed Reticle Center */}
             <span
               className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${
-                openLeft ? 'right-full mr-1.5' : 'left-full ml-1.5'
-              } inline-flex items-center gap-1.5 rounded-full text-[10px] font-mono backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden whitespace-nowrap ${
+                openLeft ? 'right-[calc(50%+18px)]' : 'left-[calc(50%+18px)]'
+              } inline-flex items-center gap-1.5 rounded-full text-[11px] font-medium font-mono backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.85)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden whitespace-nowrap ${
                 isSelected
-                  ? 'max-w-[260px] opacity-100 px-2.5 py-0.5 bg-[#14110f]/85 text-[#F4F0EA] border'
-                  : 'max-w-0 opacity-0 px-0 py-0 border-0 group-hover:max-w-[260px] group-hover:opacity-100 group-hover:px-2.5 group-hover:py-0.5 group-hover:bg-[#14110f]/85 group-hover:text-[#F4F0EA] group-hover:border group-hover:border-white/20 group-focus-visible:max-w-[260px] group-focus-visible:opacity-100 group-focus-visible:px-2.5 group-focus-visible:py-0.5 group-focus-visible:bg-[#14110f]/85 group-focus-visible:text-[#F4F0EA] group-focus-visible:border group-focus-visible:border-white/20'
+                  ? 'max-w-[min(42vw,180px)] sm:max-w-[260px] opacity-100 px-2.5 py-0.5 bg-[#0c0a09]/92 text-[#F4F0EA] border'
+                  : 'max-w-0 opacity-0 px-0 py-0 border-0 group-hover:max-w-[min(42vw,180px)] sm:group-hover:max-w-[260px] group-hover:opacity-100 group-hover:px-2.5 group-hover:py-0.5 group-hover:bg-[#0c0a09]/92 group-hover:text-[#F4F0EA] group-hover:border group-hover:border-white/20 group-focus-visible:max-w-[min(42vw,180px)] sm:group-focus-visible:max-w-[260px] group-focus-visible:opacity-100 group-focus-visible:px-2.5 group-focus-visible:py-0.5 group-focus-visible:bg-[#0c0a09]/92 group-focus-visible:text-[#F4F0EA] group-focus-visible:border group-focus-visible:border-white/20'
               }`}
               style={isSelected ? { borderColor: `${hotspot.accentColor}99` } : undefined}
             >
               <span
-                className="text-[8px] uppercase tracking-wider opacity-75"
+                className="hidden sm:inline text-[9px] font-semibold uppercase tracking-wider shrink-0"
                 style={{ color: hotspot.accentColor }}
               >
                 {hotspot.badge}
               </span>
-              <span>{hotspot.label}</span>
+              <span className="min-w-0 truncate">{hotspot.label}</span>
             </span>
           </button>
         );

@@ -15,6 +15,9 @@ import { getCanonicalStationProgress as resolveCanonicalStationProgress } from '
 import { createGltfLoader, resolveAssetUrl } from './core/gltfLoader';
 import { assetUrl } from '../utils/assetUrl';
 import { SCAN_MATERIAL } from '../domain/contracts';
+import type { CompanionActionState } from '../components/WhisperStageHUD';
+
+export type { CompanionActionState };
 
 export interface SceneControllerCallbacks {
   onSelectSummitBeacon?: () => void;
@@ -134,23 +137,9 @@ export class SceneController {
   private companionActiveClip: string | null = null;
   private companionHeadBone: THREE.Object3D | null = null;
   private companionNeckBone: THREE.Object3D | null = null;
-  private companionLeftArmBone: THREE.Object3D | null = null;
-  private companionRightArmBone: THREE.Object3D | null = null;
-  private companionLeftForeArmBone: THREE.Object3D | null = null;
-  private companionRightForeArmBone: THREE.Object3D | null = null;
-  private companionArmRelaxQuats: {
-    leftArm: THREE.Quaternion;
-    rightArm: THREE.Quaternion;
-    leftForeArm: THREE.Quaternion;
-    rightForeArm: THREE.Quaternion;
-    leftArmInv: THREE.Quaternion;
-    rightArmInv: THREE.Quaternion;
-    leftForeArmInv: THREE.Quaternion;
-    rightForeArmInv: THREE.Quaternion;
-  } | null = null;
-  private companionLastAppliedRelaxWeight: number = 0;
   private companionIdleRelaxWeight: number = 0;
-  private companionRelaxScratchQuat: THREE.Quaternion = new THREE.Quaternion();
+  private companionActionState: CompanionActionState = 'idle';
+  private companionIdleDwellTime: number = 0;
   private companionNeckGazeInvQuat: THREE.Quaternion = new THREE.Quaternion();
   private companionHeadGazeInvQuat: THREE.Quaternion = new THREE.Quaternion();
   private companionGazeScratchQuat: THREE.Quaternion = new THREE.Quaternion();
@@ -158,7 +147,7 @@ export class SceneController {
   private companionHasAppliedGaze: boolean = false;
   private companionGazeYaw: number = 0;
   private companionGazePitch: number = 0;
-  private companionEyelidMesh: THREE.Mesh | null = null;
+  private companionMorphMeshes: THREE.Mesh[] = [];
   private companionYawOffset: number = -0.18;
   private contactShadowTex: THREE.CanvasTexture | null = null;
 
@@ -204,6 +193,7 @@ export class SceneController {
   };
 
   // Studio Lighting Hierarchy
+  private ambientLight: THREE.AmbientLight | null = null;
   private studioKeyLight: THREE.DirectionalLight | null = null;
   private fillLight: THREE.DirectionalLight | null = null;
   private rimCyanLight: THREE.DirectionalLight | null = null;
@@ -235,12 +225,21 @@ export class SceneController {
   private handshakeWaveUntil: number = 0;
   private interestFocusUntil: number = 0;
   private act6ArrivalGreetUntil: number = 0;
+  private introWelcomeUntil: number = 0;
+  private explicitIntroUntil: number = 0;
+  private usherTargetUntil: number = 0;
+  private hasPlayedInitialIntro: boolean = false;
+  private usherGazeTarget: THREE.Vector3 | null = null;
   private lastStationIndex: number = 0;
   private interestFocusColor: THREE.Color = new THREE.Color(0x00f2fe);
   private lastExplodeToggleTime: number = 0;
   private lastExplodeRealTime: number = 0;
   private lastFrontierExplodeToggleTime: number = 0;
   private lastFrontierExplodeRealTime: number = 0;
+  private lastTomeInspectTime: number = -1;
+  private lastTomeInspectRealTime: number = 0;
+  private lastPulseSummitTime: number = -1;
+  private lastPulseSummitRealTime: number = 0;
   private virtualTime: number = 0;
   private isPointerDown: boolean = false;
   private isSheetOpen: boolean = false;
@@ -268,9 +267,12 @@ export class SceneController {
   // Zero-allocation scratch math
   private scratchVec: THREE.Vector3 = new THREE.Vector3();
   private projectScratchVec: THREE.Vector3 = new THREE.Vector3();
+  private scratchGazeTargetVec: THREE.Vector3 = new THREE.Vector3();
   private scratchFingerDeltaQuat: THREE.Quaternion = new THREE.Quaternion();
   private scratchBgColor: THREE.Color = new THREE.Color(0x0e0d0c);
   private scratchNextColor: THREE.Color = new THREE.Color(0x0e0d0c);
+  private scratchAmbientBaseColor: THREE.Color = new THREE.Color(0xf4efe8);
+  private scratchAmbientColor: THREE.Color = new THREE.Color(0xffffff);
   private raycaster: THREE.Raycaster = new THREE.Raycaster();
   private mouseNdc: THREE.Vector2 = new THREE.Vector2();
   private activeSubTarget: { actIndex: number; subTargetId: string } | null = null;
@@ -297,6 +299,14 @@ export class SceneController {
     { bg: 0x060f1a, key: 0xeef6ff, fill: 0x95adc9, rim: 0x22d3ee },
   ];
 
+  private static readonly ACT_AMBIENT_INTENSITIES: readonly number[] = [
+    0.58, 0.56, 0.54, 0.62, 0.52, 0.50,
+  ];
+
+  private static readonly ACT_FOG_DENSITIES: readonly number[] = [
+    0.014, 0.0115, 0.011, 0.0085, 0.012, 0.0105,
+  ];
+
   public static readonly DIORAMA_SUB_TARGETS: readonly SubTargetChoreographyConfig[] = [
     // Act 0 (#hero): Sovereign Titanium Atelier + Side-by-Side Companion (left-58% framing clear of Right-40% Sheet & top HUD)
     {
@@ -305,7 +315,7 @@ export class SceneController {
       label: '3-Strata AI Core',
       badge: '01',
       accentColor: '#d4b483',
-      worldAnchor: new THREE.Vector3(0.16, 0.22, 4.87),
+      worldAnchor: new THREE.Vector3(-0.06, 0.22, 4.83),
       focusCamPos: new THREE.Vector3(1.10, 0.22, 8.75),
       focusLookAt: new THREE.Vector3(1.35, -0.14, 4.82),
       focusFov: 42,
@@ -316,7 +326,7 @@ export class SceneController {
       label: 'Optical Neural Core',
       badge: '02',
       accentColor: '#e2c799',
-      worldAnchor: new THREE.Vector3(0.58, -0.18, 4.97),
+      worldAnchor: new THREE.Vector3(0.36, -0.18, 4.93),
       focusCamPos: new THREE.Vector3(0.96, 0.24, 7.20),
       focusLookAt: new THREE.Vector3(1.34, 0.08, 4.82),
       focusFov: 43,
@@ -865,13 +875,22 @@ export class SceneController {
    * STUDIO LIGHTING HIERARCHY (DYNAMIC AVATAR-TRACKING RIG)
    * ----------------------------------------------------------- */
   private initStudioLighting(): void {
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.58);
-    this.scene.add(ambientLight);
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.58);
+    this.scene.add(this.ambientLight);
 
-    // 1. Key Studio Light
+    // 1. Key Studio Light (1024x1024 shadow map with tight frustum & anti-acne bias)
     this.studioKeyLight = new THREE.DirectionalLight(0xfff4e6, 3.8);
     this.studioKeyLight.position.set(3.5, 6.0, 8.0);
     this.studioKeyLight.castShadow = true;
+    this.studioKeyLight.shadow.mapSize.set(1024, 1024);
+    this.studioKeyLight.shadow.camera.near = 1.0;
+    this.studioKeyLight.shadow.camera.far = 22.0;
+    this.studioKeyLight.shadow.camera.left = -4.5;
+    this.studioKeyLight.shadow.camera.right = 4.5;
+    this.studioKeyLight.shadow.camera.top = 4.5;
+    this.studioKeyLight.shadow.camera.bottom = -4.5;
+    this.studioKeyLight.shadow.bias = -0.0005;
+    this.studioKeyLight.shadow.normalBias = 0.025;
     this.studioKeyLight.target = this.avatarRig;
     this.scene.add(this.studioKeyLight);
 
@@ -908,10 +927,20 @@ export class SceneController {
     return target === document.body || target === document.documentElement;
   }
 
+  private syncActHoveredProp(activeActIdx: number | null, subTargetId: string | null): void {
+    this.act1.setHoveredProp(activeActIdx === 0 ? subTargetId : null);
+    this.act2.setHoveredProp(activeActIdx === 1 ? subTargetId : null);
+    this.act3.setHoveredProp(activeActIdx === 2 ? subTargetId : null);
+    this.act4.setHoveredProp(activeActIdx === 3 ? subTargetId : null);
+    this.act5.setHoveredProp(activeActIdx === 4 ? subTargetId : null);
+    this.act6.setHoveredProp(activeActIdx === 5 ? subTargetId : null);
+  }
+
   private clearHoverCursor(): void {
     if (this.hoveredPropId !== null) {
       this.hoveredPropId = null;
     }
+    this.syncActHoveredProp(null, null);
     this.container.style.cursor = '';
     if (typeof document !== 'undefined') {
       delete document.body.dataset.hoveredProp;
@@ -995,7 +1024,12 @@ export class SceneController {
     }
 
     if (nextHoveredId !== this.hoveredPropId) {
+      const prevHoveredId = this.hoveredPropId;
       this.hoveredPropId = nextHoveredId;
+      this.syncActHoveredProp(nextHoveredId ? activeActIdx : null, nextHoveredId);
+      if (nextHoveredId !== null && nextHoveredId !== prevHoveredId) {
+        this.soundEngine.playHoverTick();
+      }
       if (nextHoveredId) {
         this.container.style.cursor = 'pointer';
         if (typeof document !== 'undefined') {
@@ -1168,7 +1202,7 @@ export class SceneController {
       }
     } else if (actIndex === 1) {
       this.act2.selectVolume(subTargetId);
-      this.triggerSceneAction('tome_inspect');
+      this.triggerSceneAction('tome_inspect', { preserveVolume: true });
     } else if (actIndex === 2) {
       this.act3.selectCategory(subTargetId);
       this.triggerSceneAction('badge_surge');
@@ -1210,6 +1244,10 @@ export class SceneController {
     this.handshakeWaveUntil = 0;
     this.interestFocusUntil = 0;
     this.act6ArrivalGreetUntil = 0;
+    this.introWelcomeUntil = 0;
+    this.explicitIntroUntil = 0;
+    this.usherTargetUntil = 0;
+    this.usherGazeTarget = null;
   }
 
   public setSheetOpen(isOpen: boolean): void {
@@ -1237,6 +1275,17 @@ export class SceneController {
     return this.activeSubTarget;
   }
 
+  private static readonly HOTSPOT_REPULSION_OFFSETS: readonly (readonly [number, number])[] = [
+    [0, -9.2],
+    [0, 9.2],
+    [9.2, 0],
+    [-9.2, 0],
+    [9.2, -9.2],
+    [-9.2, -9.2],
+    [9.2, 9.2],
+    [-9.2, 9.2],
+  ];
+
   /**
    * Projects the active act's 3D sub-target world coordinates through the PerspectiveCamera
    * into normalized screen percentages ([10..90]%) for DiegeticHotspotLayer rendering.
@@ -1251,6 +1300,26 @@ export class SceneController {
     const isPortrait = cam.aspect < 1.0;
     const maxSafeY = isPortrait ? 54 : 74;
 
+    const clampToSafeZone = (x: number, y: number): [number, number] => {
+      const cx = THREE.MathUtils.clamp(x, 16, 82);
+      let cy = THREE.MathUtils.clamp(y, 18, maxSafeY);
+      if (isPortrait) {
+        cy = Math.min(cy, 54);
+      } else if (cx < 44 && cy > 62) {
+        cy = 62;
+      }
+      return [cx, cy];
+    };
+
+    const minDistToResults = (x: number, y: number, list: ProjectedHotspot[]): number => {
+      let minD = Infinity;
+      for (const item of list) {
+        const d = Math.hypot(x - item.xPercent, y - item.yPercent);
+        if (d < minD) minD = d;
+      }
+      return minD;
+    };
+
     const results: ProjectedHotspot[] = [];
     for (const cfg of SceneController.DIORAMA_SUB_TARGETS) {
       if (cfg.actIndex !== targetAct) continue;
@@ -1258,32 +1327,76 @@ export class SceneController {
       const isInFront = this.projectScratchVec.z >= -1.0 && this.projectScratchVec.z <= 1.0;
       const rawX = (this.projectScratchVec.x * 0.5 + 0.5) * 100;
       const rawY = (-this.projectScratchVec.y * 0.5 + 0.5) * 100;
-      let xPercent = THREE.MathUtils.clamp(rawX, 16, 82);
-      let yPercent = THREE.MathUtils.clamp(rawY, 18, maxSafeY);
+      // Apply portrait (<= 54) / landscape left-HUD (<= 62) clamping BEFORE repulsion so pins never re-collapse
+      const [anchorX, anchorY] = clampToSafeZone(rawX, rawY);
+      let xPercent = anchorX;
+      let yPercent = anchorY;
 
-      // Keep projected reticles out of the bottom-left WhisperStageHUD footprint (x < 44% && y > 64% on landscape, or full-width y > 54% on portrait)
-      if (!isPortrait && xPercent < 44 && yPercent > 64) {
-        yPercent = 62;
-      }
-
-      // Prevent Euclidean pin collision with previously placed sibling reticles (guaranteed >= 8.5% separation)
-      for (let pass = 0; pass < 2; pass++) {
+      // Multi-pass pairwise repulsion preserving safe-zone bounds on every candidate step
+      for (let pass = 0; pass < 4; pass++) {
+        let collided = false;
         for (const prev of results) {
           if (Math.hypot(xPercent - prev.xPercent, yPercent - prev.yPercent) < 8.5) {
-            yPercent = isPortrait || xPercent < 44
-              ? THREE.MathUtils.clamp(prev.yPercent - 9.2, 18, isPortrait ? 54 : 62)
-              : THREE.MathUtils.clamp(prev.yPercent + 9.2, 18, maxSafeY);
-            if (Math.hypot(xPercent - prev.xPercent, yPercent - prev.yPercent) < 8.5) {
-              xPercent = THREE.MathUtils.clamp(prev.xPercent + 9.2, 16, 82);
+            collided = true;
+            let bestX = xPercent;
+            let bestY = yPercent;
+            let bestDist = minDistToResults(xPercent, yPercent, results);
+            const preferUpFirst = isPortrait || xPercent < 44;
+
+            // 1. Concentric rings (1x..4x) around colliding sibling pin
+            for (let scale = 1; scale <= 4 && bestDist < 8.5; scale++) {
+              for (const [dx, dy] of SceneController.HOTSPOT_REPULSION_OFFSETS) {
+                const adjDy = !preferUpFirst && Math.abs(dy) > 0 && dx === 0 ? -dy : dy;
+                const [candX, candY] = clampToSafeZone(
+                  prev.xPercent + dx * scale,
+                  prev.yPercent + adjDy * scale
+                );
+                const d = minDistToResults(candX, candY, results);
+                if (d >= 8.5) {
+                  bestX = candX;
+                  bestY = candY;
+                  bestDist = d;
+                  break;
+                }
+                if (d > bestDist) {
+                  bestX = candX;
+                  bestY = candY;
+                  bestDist = d;
+                }
+              }
             }
+
+            // 2. Safe-zone grid fallback when corner/edge clamping saturates concentric rings
+            if (bestDist < 8.5) {
+              let bestValidAnchorDist = Infinity;
+              let foundValidGridSlot = false;
+              for (let gyRaw = maxSafeY; gyRaw >= 18; gyRaw -= 4.5) {
+                for (let gxRaw = 16; gxRaw <= 82; gxRaw += 4.5) {
+                  const [candX, candY] = clampToSafeZone(gxRaw, gyRaw);
+                  const d = minDistToResults(candX, candY, results);
+                  if (d >= 8.5) {
+                    const anchorDist = Math.hypot(candX - anchorX, candY - anchorY);
+                    if (!foundValidGridSlot || anchorDist < bestValidAnchorDist) {
+                      foundValidGridSlot = true;
+                      bestValidAnchorDist = anchorDist;
+                      bestX = candX;
+                      bestY = candY;
+                      bestDist = d;
+                    }
+                  } else if (!foundValidGridSlot && d > bestDist) {
+                    bestX = candX;
+                    bestY = candY;
+                    bestDist = d;
+                  }
+                }
+              }
+            }
+
+            xPercent = bestX;
+            yPercent = bestY;
           }
         }
-      }
-
-      if (isPortrait) {
-        yPercent = Math.min(yPercent, 54);
-      } else if (xPercent < 44 && yPercent > 64) {
-        yPercent = 62;
+        if (!collided) break;
       }
 
       results.push({
@@ -1373,6 +1486,8 @@ export class SceneController {
   public getStylizedCompanionModel(): THREE.Group | null { return this.companionModel; }
   public getCompanionActiveClip(): string | null { return this.companionActiveClip; }
   public getCompanionIdleRelaxWeight(): number { return this.companionIdleRelaxWeight; }
+  public getCompanionActionState(): CompanionActionState { return this.companionActionState; }
+  public getCompanionMorphMeshes(): THREE.Mesh[] { return this.companionMorphMeshes; }
   public getCompanionAnimationMixer(): THREE.AnimationMixer | null { return this.companionMixer; }
   public getPortraitCatchlightEnvTarget(): THREE.WebGLRenderTarget | null { return this.portraitCatchlightEnvRT; }
   public getStudioEnvTarget(): THREE.WebGLRenderTarget | null { return this.studioEnvRT; }
@@ -1429,18 +1544,32 @@ export class SceneController {
    * ----------------------------------------------------------- */
   public triggerSceneAction(
     action: string,
-    options?: { exploded?: boolean; autoReturn?: boolean; duration?: number; color?: string; [key: string]: unknown }
+    options?: {
+      exploded?: boolean;
+      autoReturn?: boolean;
+      duration?: number;
+      color?: string;
+      preserveVolume?: boolean;
+      subTargetId?: string;
+      targetPos?: { x: number; y: number; z: number };
+      [key: string]: unknown;
+    }
   ): void {
     if (this.isDisposed) return;
     this.bumpReducedMotionSettleFrames(40);
     this.lastSceneAction = action;
 
     switch (action) {
+      case 'deploy_reactor':
       case 'explode_frontier_strata':
       case 'explode_strata': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         const section = (options as { section?: string } | undefined)?.section;
         const targetFrontier =
           action === 'explode_frontier_strata' ||
+          action === 'deploy_reactor' ||
           section === 'ai-solutions' ||
           (!section && this.scrollProgress >= 0.65);
         if (options && typeof options.exploded === 'boolean') {
@@ -1477,29 +1606,64 @@ export class SceneController {
       }
       case 'badge_surge':
       case 'surge_badges': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.badgeSurgeUntil = this.virtualTime + 3.0;
         this.act3.triggerBadgeSurge(3.0);
         this.soundEngine.playHapticClick(660, 0.06);
         break;
       }
       case 'handshake_wave': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.handshakeWaveUntil = this.virtualTime + 3.0;
         this.soundEngine.playTransitionSweep();
         break;
       }
       case 'tome_inspect':
       case 'inspect_tome': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.tomeInspectUntil = this.virtualTime + 3.0;
-        this.soundEngine.playHarmonicHum(330, 0.2);
+        if (options?.preserveVolume) {
+          this.soundEngine.playHarmonicHum(330, 0.2);
+        } else {
+          const nowMs = Date.now();
+          const dVirtual = this.virtualTime - this.lastTomeInspectTime;
+          const dReal = nowMs - this.lastTomeInspectRealTime;
+          if (dVirtual >= 0.1 || dReal >= 100) {
+            this.lastTomeInspectTime = this.virtualTime;
+            this.lastTomeInspectRealTime = nowMs;
+            this.act2.cycleVolume();
+            this.soundEngine.playHarmonicHum(330, 0.2);
+          }
+        }
         break;
       }
       case 'trophy_present':
       case 'pulse_summit': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.trophyPresentUntil = this.virtualTime + 3.0;
-        this.soundEngine.playSummitChime();
+        const nowMs = Date.now();
+        const dVirtual = this.virtualTime - this.lastPulseSummitTime;
+        const dReal = nowMs - this.lastPulseSummitRealTime;
+        if (dVirtual >= 0.1 || dReal >= 100) {
+          this.lastPulseSummitTime = this.virtualTime;
+          this.lastPulseSummitRealTime = nowMs;
+          this.act4.triggerSummitPulse(3.0);
+          this.soundEngine.playSummitChime();
+        }
         break;
       }
       case 'interest_focus': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.interestFocusUntil = this.virtualTime + 3.0;
         const color = (options as { color?: unknown })?.color;
         if (typeof color === 'string' && color.trim().length > 0) {
@@ -1512,7 +1676,45 @@ export class SceneController {
         this.soundEngine.playHarmonicHum(550, 0.2);
         break;
       }
+      case 'intro_welcome': {
+        this.clearAllGestureTimers();
+        this.currentPoseAction = 'neutral';
+        const dur = typeof options?.duration === 'number' && options.duration > 0 ? options.duration : 3.0;
+        this.explicitIntroUntil = this.virtualTime + dur;
+        this.companionActionState = 'intro';
+        this.soundEngine.playTransitionSweep();
+        break;
+      }
+      case 'usher_target': {
+        this.clearAllGestureTimers();
+        this.currentPoseAction = 'neutral';
+        const dur = typeof options?.duration === 'number' && options.duration > 0 ? options.duration : 2.5;
+        this.usherTargetUntil = this.virtualTime + dur;
+        if (typeof options?.subTargetId === 'string' && options.subTargetId.length > 0) {
+          const cfg = SceneController.DIORAMA_SUB_TARGETS.find((t) => t.id === options.subTargetId);
+          this.usherGazeTarget = cfg ? cfg.worldAnchor.clone() : null;
+        } else if (
+          options?.targetPos &&
+          typeof options.targetPos.x === 'number' &&
+          typeof options.targetPos.y === 'number' &&
+          typeof options.targetPos.z === 'number'
+        ) {
+          this.usherGazeTarget = new THREE.Vector3(
+            options.targetPos.x,
+            options.targetPos.y,
+            options.targetPos.z
+          );
+        } else {
+          this.usherGazeTarget = null;
+        }
+        this.companionActionState = 'usher';
+        this.soundEngine.playHapticClick(740, 0.05);
+        break;
+      }
       case 'glasses_adjust': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.currentPoseAction = 'glasses_adjust';
         this.activePoseAction = 'glasses_adjust';
         this.poseActionStartTime = this.virtualTime;
@@ -1523,6 +1725,9 @@ export class SceneController {
         break;
       }
       case 'inspect_tablet': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.currentPoseAction = 'inspect_tablet';
         this.activePoseAction = 'inspect_tablet';
         this.poseActionStartTime = this.virtualTime;
@@ -1533,6 +1738,9 @@ export class SceneController {
         break;
       }
       case 'keynote_present': {
+        this.introWelcomeUntil = 0;
+        this.explicitIntroUntil = 0;
+        this.usherTargetUntil = 0;
         this.currentPoseAction = 'keynote_present';
         this.activePoseAction = 'keynote_present';
         this.poseActionStartTime = this.virtualTime;
@@ -1545,9 +1753,9 @@ export class SceneController {
       case 'reset_pose': {
         this.currentPoseAction = 'neutral';
         this.poseActionStartTime = this.virtualTime;
-        this.glassesAdjustUntil = 0;
-        this.tabletInspectUntil = 0;
-        this.keynotePresentUntil = 0;
+        this.clearAllGestureTimers();
+        const { w } = this.getCanonicalStationProgress(this.scrollProgress);
+        this.companionActionState = w > 0.025 && w < 0.975 ? 'walk' : 'idle';
         this.soundEngine.playHapticClick(330, 0.04);
         break;
       }
@@ -1562,23 +1770,32 @@ export class SceneController {
     }
   }
 
+  private handleStationChanged(prevIdx: number, stIdx: number): void {
+    this.lastStationIndex = stIdx;
+    if (this.activeSubTarget?.actIndex !== stIdx) {
+      this.clearAllGestureTimers();
+    }
+    if (this.hoveredPropId !== null) {
+      this.clearHoverCursor();
+    }
+    if (stIdx === 5 && prevIdx !== 5 && !this.isReducedMotion) {
+      this.act6ArrivalGreetUntil = this.virtualTime + 2.4;
+    }
+    this.soundEngine.playActTransition(prevIdx, stIdx);
+  }
+
   public updateScroll(progress: number): void {
+    if (!Number.isFinite(progress)) return;
     this.bumpReducedMotionSettleFrames(40);
-    const dScroll = Math.abs(progress - this.lastScrollProgress);
+    const prevScroll = Number.isFinite(this.lastScrollProgress) ? this.lastScrollProgress : 0;
+    const dScroll = Math.abs(progress - prevScroll);
     this.scrollVelocity = dScroll / 0.016;
     this.lastScrollProgress = progress;
     this.scrollProgress = THREE.MathUtils.clamp(progress, 0, 1);
     const { stIdx, camProgress } = this.getCanonicalStationProgress(this.scrollProgress);
     this.ensureActAssetsLoaded(this.scrollProgress, this.activeSubTarget?.actIndex ?? stIdx);
     if (this.lastStationIndex !== stIdx) {
-      const prevIdx = this.lastStationIndex;
-      this.lastStationIndex = stIdx;
-      if (this.activeSubTarget?.actIndex !== stIdx) {
-        this.clearAllGestureTimers();
-      }
-      if (stIdx === 5 && prevIdx !== 5 && !this.isReducedMotion) {
-        this.act6ArrivalGreetUntil = this.virtualTime + 2.4;
-      }
+      this.handleStationChanged(this.lastStationIndex, stIdx);
     }
     this.cameraRig.updateScroll(camProgress);
     this.cameraRig.update(0.016, this.isReducedMotion);
@@ -1600,8 +1817,12 @@ export class SceneController {
   public setReducedMotion(reduced: boolean): void {
     this.isReducedMotion = reduced;
     this.bumpReducedMotionSettleFrames(40);
-    if (reduced && this.particleLattice) {
-      this.particleLattice.resetToRest();
+    if (reduced) {
+      this.introWelcomeUntil = 0;
+      this.companionIdleDwellTime = 0;
+      if (this.particleLattice) {
+        this.particleLattice.resetToRest();
+      }
     }
   }
 
@@ -2486,19 +2707,19 @@ export class SceneController {
     this.companionActiveClip = null;
     this.companionHeadBone = null;
     this.companionNeckBone = null;
-    this.companionLeftArmBone = null;
-    this.companionRightArmBone = null;
-    this.companionLeftForeArmBone = null;
-    this.companionRightForeArmBone = null;
-    this.companionArmRelaxQuats = null;
-    this.companionLastAppliedRelaxWeight = 0;
     this.companionIdleRelaxWeight = 0;
+    this.companionActionState = 'idle';
+    this.companionIdleDwellTime = 0;
+    this.introWelcomeUntil = 0;
+    this.explicitIntroUntil = 0;
+    this.usherTargetUntil = 0;
+    this.usherGazeTarget = null;
     this.companionHasAppliedGaze = false;
     this.companionGazeYaw = 0;
     this.companionGazePitch = 0;
     this.companionNeckGazeInvQuat.identity();
     this.companionHeadGazeInvQuat.identity();
-    this.companionEyelidMesh = null;
+    this.companionMorphMeshes = [];
 
     if (this.companionModel) {
       this.avatarRig.remove(this.companionModel);
@@ -2621,22 +2842,22 @@ export class SceneController {
           subTargetId: 'executive-dossier',
         };
 
+        const morphDict = mesh.morphTargetDictionary;
         if (
-          (mesh.name === 'SM_Companion_Eyelids' || mesh.name === 'SM_Companion_Body') &&
-          mesh.morphTargetDictionary?.eyeBlinkLeft !== undefined &&
-          mesh.morphTargetInfluences
+          morphDict &&
+          mesh.morphTargetInfluences &&
+          (morphDict.eyeBlinkLeft !== undefined ||
+            morphDict.eyeBlinkRight !== undefined ||
+            morphDict.mouthSmileLeft !== undefined ||
+            morphDict.mouthSmileRight !== undefined)
         ) {
-          this.companionEyelidMesh = mesh;
+          this.companionMorphMeshes.push(mesh);
         }
       }
 
       if ((child as THREE.Bone).isBone || child.type === 'Bone') {
         if (child.name === 'Head') this.companionHeadBone = child;
         else if (child.name === 'Neck') this.companionNeckBone = child;
-        else if (child.name === 'LeftArm') this.companionLeftArmBone = child;
-        else if (child.name === 'RightArm') this.companionRightArmBone = child;
-        else if (child.name === 'LeftForeArm') this.companionLeftForeArmBone = child;
-        else if (child.name === 'RightForeArm') this.companionRightForeArmBone = child;
       }
     });
 
@@ -2661,42 +2882,17 @@ export class SceneController {
       mixer.update(0);
     }
 
-    if (this.companionLeftArmBone || this.companionRightArmBone) {
-      model.updateMatrixWorld(true);
-      const invModelQ = model.getWorldQuaternion(new THREE.Quaternion()).invert();
-      const modelZ = new THREE.Vector3(0, 0, 1);
-      const modelX = new THREE.Vector3(1, 0, 0);
-      const computeLocalOffsetQuat = (
-        bone: THREE.Object3D | null,
-        modelAxis: THREE.Vector3,
-        angleRad: number
-      ): THREE.Quaternion => {
-        if (!bone) return new THREE.Quaternion();
-        const boneWorldQ = bone.getWorldQuaternion(new THREE.Quaternion());
-        const boneInModelInv = boneWorldQ.premultiply(invModelQ).invert();
-        const localAxis = modelAxis.clone().applyQuaternion(boneInModelInv).normalize();
-        return new THREE.Quaternion().setFromAxisAngle(localAxis, angleRad);
-      };
-      const leftArm = computeLocalOffsetQuat(this.companionLeftArmBone, modelZ, -0.092);
-      const rightArm = computeLocalOffsetQuat(this.companionRightArmBone, modelZ, 0.092);
-      const leftForeArm = computeLocalOffsetQuat(this.companionLeftForeArmBone, modelX, -0.06);
-      const rightForeArm = computeLocalOffsetQuat(this.companionRightForeArmBone, modelX, -0.06);
-      this.companionArmRelaxQuats = {
-        leftArm,
-        rightArm,
-        leftForeArm,
-        rightForeArm,
-        leftArmInv: leftArm.clone().invert(),
-        rightArmInv: rightArm.clone().invert(),
-        leftForeArmInv: leftForeArm.clone().invert(),
-        rightForeArmInv: rightForeArm.clone().invert(),
-      };
-      this.companionLastAppliedRelaxWeight = 0;
-      this.companionIdleRelaxWeight = 0;
-      if (this.companionActiveClip === 'Idle_Breathing') {
-        this.companionIdleRelaxWeight = 1.0;
-        this.applyCompanionIdleArmRelaxation(1.0);
-      }
+    this.companionIdleRelaxWeight = 0;
+    this.companionIdleDwellTime = 0;
+    this.companionActionState = 'idle';
+    if (
+      !this.isReducedMotion &&
+      !this.hasPlayedInitialIntro &&
+      this.scrollProgress < 0.08 &&
+      this.companionActions.has('Intro_Welcome')
+    ) {
+      this.introWelcomeUntil = this.virtualTime + 3.0;
+      this.hasPlayedInitialIntro = true;
     }
 
     // Soft grounded contact-shadow disc beneath companion shoes (keeps shoes anchored across Acts 1–6)
@@ -2763,78 +2959,6 @@ export class SceneController {
     }
   }
 
-  private applyCompanionIdleArmRelaxation(weight: number): void {
-    const q = this.companionArmRelaxQuats;
-    if (!q) return;
-    const clamped = THREE.MathUtils.clamp(weight, 0, 1);
-    if (clamped <= 1e-4) {
-      if (this.companionLastAppliedRelaxWeight <= 1e-4) return;
-      const wPrev = this.companionLastAppliedRelaxWeight;
-      if (wPrev >= 0.9999) {
-        if (this.companionLeftArmBone) this.companionLeftArmBone.quaternion.multiply(q.leftArmInv);
-        if (this.companionRightArmBone) this.companionRightArmBone.quaternion.multiply(q.rightArmInv);
-        if (this.companionLeftForeArmBone) this.companionLeftForeArmBone.quaternion.multiply(q.leftForeArmInv);
-        if (this.companionRightForeArmBone) this.companionRightForeArmBone.quaternion.multiply(q.rightForeArmInv);
-      } else {
-        if (this.companionLeftArmBone) {
-          this.companionLeftArmBone.quaternion.multiply(
-            this.companionRelaxScratchQuat.identity().slerp(q.leftArmInv, wPrev)
-          );
-        }
-        if (this.companionRightArmBone) {
-          this.companionRightArmBone.quaternion.multiply(
-            this.companionRelaxScratchQuat.identity().slerp(q.rightArmInv, wPrev)
-          );
-        }
-        if (this.companionLeftForeArmBone) {
-          this.companionLeftForeArmBone.quaternion.multiply(
-            this.companionRelaxScratchQuat.identity().slerp(q.leftForeArmInv, wPrev)
-          );
-        }
-        if (this.companionRightForeArmBone) {
-          this.companionRightForeArmBone.quaternion.multiply(
-            this.companionRelaxScratchQuat.identity().slerp(q.rightForeArmInv, wPrev)
-          );
-        }
-      }
-      this.companionLastAppliedRelaxWeight = 0;
-      return;
-    }
-
-    if (this.companionLastAppliedRelaxWeight > 1e-4) {
-      this.applyCompanionIdleArmRelaxation(0);
-    }
-
-    if (clamped >= 0.9999) {
-      if (this.companionLeftArmBone) this.companionLeftArmBone.quaternion.multiply(q.leftArm);
-      if (this.companionRightArmBone) this.companionRightArmBone.quaternion.multiply(q.rightArm);
-      if (this.companionLeftForeArmBone) this.companionLeftForeArmBone.quaternion.multiply(q.leftForeArm);
-      if (this.companionRightForeArmBone) this.companionRightForeArmBone.quaternion.multiply(q.rightForeArm);
-    } else {
-      if (this.companionLeftArmBone) {
-        this.companionLeftArmBone.quaternion.multiply(
-          this.companionRelaxScratchQuat.identity().slerp(q.leftArm, clamped)
-        );
-      }
-      if (this.companionRightArmBone) {
-        this.companionRightArmBone.quaternion.multiply(
-          this.companionRelaxScratchQuat.identity().slerp(q.rightArm, clamped)
-        );
-      }
-      if (this.companionLeftForeArmBone) {
-        this.companionLeftForeArmBone.quaternion.multiply(
-          this.companionRelaxScratchQuat.identity().slerp(q.leftForeArm, clamped)
-        );
-      }
-      if (this.companionRightForeArmBone) {
-        this.companionRightForeArmBone.quaternion.multiply(
-          this.companionRelaxScratchQuat.identity().slerp(q.rightForeArm, clamped)
-        );
-      }
-    }
-    this.companionLastAppliedRelaxWeight = clamped;
-  }
-
   private clearCompanionHeadGaze(): void {
     if (!this.companionHasAppliedGaze) return;
     if (this.companionNeckBone) {
@@ -2868,18 +2992,90 @@ export class SceneController {
     this.companionHasAppliedGaze = true;
   }
 
+  private resolveCompanionClipAndState(
+    safeDelta: number,
+    stIdx: number,
+    w: number,
+    act1PoseAllowed: boolean,
+    tomeInspectActive: boolean,
+    badgeSurgeActive: boolean,
+    trophyPresentActive: boolean,
+    handshakeWaveActive: boolean,
+    interestFocusActive: boolean
+  ): string {
+    const isWalking = w > 0.025 && w < 0.975;
+    const isExplicitIntro = this.virtualTime < this.explicitIntroUntil;
+    const isGreeting =
+      handshakeWaveActive ||
+      (stIdx === 5 && !isWalking && this.virtualTime < this.act6ArrivalGreetUntil);
+    const isExplicitUsher = this.virtualTime < this.usherTargetUntil;
+    const isPresenting =
+      this.act1.isEngineExplodedState() ||
+      (this.currentPoseAction !== 'neutral' && act1PoseAllowed) ||
+      tomeInspectActive ||
+      badgeSurgeActive ||
+      trophyPresentActive ||
+      interestFocusActive;
+    const isPassiveUsher = this.hoveredPropId !== null || this.isSheetOpen;
+    const isPassiveArrivalIntro =
+      !this.isReducedMotion &&
+      stIdx === 0 &&
+      w <= 0.025 &&
+      this.virtualTime < this.introWelcomeUntil;
+
+    if (isWalking) {
+      this.companionIdleDwellTime = 0;
+      this.companionActionState = 'walk';
+      return 'Walk_Forward';
+    }
+    if (isExplicitIntro) {
+      this.companionIdleDwellTime = 0;
+      this.companionActionState = 'intro';
+      return 'Intro_Welcome';
+    }
+    if (isGreeting) {
+      this.companionIdleDwellTime = 0;
+      this.companionActionState = 'greet';
+      return 'Turn_Greet';
+    }
+    if (isExplicitUsher) {
+      this.companionIdleDwellTime = 0;
+      this.companionActionState = 'usher';
+      return 'Gesture_Usher';
+    }
+    if (isPresenting) {
+      this.companionIdleDwellTime = 0;
+      this.companionActionState = 'present';
+      return 'Gesture_Present';
+    }
+    if (isPassiveUsher) {
+      this.companionIdleDwellTime = 0;
+      this.companionActionState = 'usher';
+      return 'Gesture_Usher';
+    }
+    if (isPassiveArrivalIntro) {
+      this.companionIdleDwellTime = 0;
+      this.companionActionState = 'intro';
+      return 'Intro_Welcome';
+    }
+
+    this.companionActionState = 'idle';
+    if (!this.isReducedMotion && this.companionActions.has('Idle_Confident_Shift')) {
+      this.companionIdleDwellTime += safeDelta;
+      const shiftCycle = this.companionIdleDwellTime % 11.0;
+      return shiftCycle >= 7.0 ? 'Idle_Confident_Shift' : 'Idle_Breathing';
+    }
+    this.companionIdleDwellTime = 0;
+    return 'Idle_Breathing';
+  }
+
   private updateStylizedCompanion(
     safeDelta: number,
     stIdx: number,
     w: number,
     currStation: PersonaStationPose,
     nextStation: PersonaStationPose,
-    effectivePoseWeight: number,
-    tomeInspectActive: boolean,
-    badgeSurgeActive: boolean,
-    trophyPresentActive: boolean,
-    handshakeWaveActive: boolean,
-    interestFocusActive: boolean
+    targetClip: string
   ): void {
     if (!this.companionModel || !this.companionMixer) return;
 
@@ -2887,26 +3083,11 @@ export class SceneController {
     const act1DaisLift = stIdx === 0 ? 0.14 * Math.max(0, 1.0 - w * 4.0) : 0.0;
     this.companionModel.position.y = -1.45 + act1DaisLift;
 
-    // 2. Select appropriate skeletal animation clip
-    const isWalking = w > 0.025 && w < 0.975;
-    const isGreeting = handshakeWaveActive || (stIdx === 5 && !isWalking && this.virtualTime < this.act6ArrivalGreetUntil);
-    const isPresenting =
-      this.act1.isEngineExplodedState() ||
-      effectivePoseWeight > 0.15 ||
-      tomeInspectActive ||
-      badgeSurgeActive ||
-      trophyPresentActive ||
-      interestFocusActive;
-
-    const targetClip = isWalking
-      ? 'Walk_Forward'
-      : isGreeting
-        ? 'Turn_Greet'
-        : isPresenting
-          ? 'Gesture_Present'
-          : 'Idle_Breathing';
-
-    const stationaryYaw = stIdx === 0 ? (isPresenting ? -0.32 : -0.16) : -0.06;
+    // 2. Orientation & smooth crossfade across all 7 NLA clips
+    const isWalking = this.companionActionState === 'walk';
+    const isPresentingOrUshering =
+      this.companionActionState === 'present' || this.companionActionState === 'usher';
+    const stationaryYaw = stIdx === 0 ? (isPresentingOrUshering ? -0.18 : -0.16) : -0.06;
     const dx = nextStation.pos.x - currStation.pos.x;
     const dz = nextStation.pos.z - currStation.pos.z;
     let bridgeLocalYaw = stationaryYaw;
@@ -2923,7 +3104,6 @@ export class SceneController {
       this.companionActions.values().next().value;
 
     if (action) {
-      this.applyCompanionIdleArmRelaxation(0);
       this.clearCompanionHeadGaze();
       const resolvedName = action.getClip().name;
       if (this.isReducedMotion) {
@@ -2938,7 +3118,13 @@ export class SceneController {
         const dur = action.getClip().duration || 1.0;
         if (resolvedName === 'Walk_Forward') {
           action.time = ((w * 1.4 + 0.25) % 1.0) * dur;
-        } else if (resolvedName === 'Gesture_Present' || resolvedName === 'Turn_Greet') {
+        } else if (
+          resolvedName === 'Gesture_Present' ||
+          resolvedName === 'Turn_Greet' ||
+          resolvedName === 'Intro_Welcome' ||
+          resolvedName === 'Gesture_Usher' ||
+          resolvedName === 'Idle_Confident_Shift'
+        ) {
           action.time = 0.5 * dur;
         } else {
           action.time = 0.0;
@@ -2949,6 +3135,12 @@ export class SceneController {
           const prevAction = this.companionActiveClip
             ? this.companionActions.get(this.companionActiveClip)
             : null;
+          // Stop any stale third action so PropertyMixer never accumulates >2-way crossfade plateaus
+          for (const otherAction of this.companionActions.values()) {
+            if (otherAction !== action && otherAction !== prevAction && otherAction.isRunning()) {
+              otherAction.stop();
+            }
+          }
           action.reset();
           action.enabled = true;
           action.setEffectiveWeight(1.0);
@@ -2965,33 +3157,61 @@ export class SceneController {
         this.companionMixer.update(safeDelta);
       }
 
-      const targetRelaxWeight = resolvedName === 'Idle_Breathing' ? 1.0 : 0.0;
-      if (this.isReducedMotion) {
-        this.companionIdleRelaxWeight = targetRelaxWeight;
-      } else {
-        this.companionIdleRelaxWeight = THREE.MathUtils.damp(
-          this.companionIdleRelaxWeight,
-          targetRelaxWeight,
-          10.0,
-          safeDelta
+      this.companionIdleRelaxWeight = 0;
+
+      // Resolve prop / hotspot / usher gaze target first, falling back to subtle mouse parallax
+      const gazeBlend = 1.0 - turnWeight;
+      let hasPropGazeTarget = false;
+      if (this.companionActionState === 'usher' && this.usherGazeTarget) {
+        this.scratchGazeTargetVec.copy(this.usherGazeTarget);
+        hasPropGazeTarget = true;
+      } else if (this.hoveredPropId) {
+        const hoveredCfg = SceneController.DIORAMA_SUB_TARGETS.find(
+          (t) => t.id === this.hoveredPropId && t.actIndex === stIdx
         );
-      }
-      if (this.companionIdleRelaxWeight > 1e-4) {
-        this.applyCompanionIdleArmRelaxation(this.companionIdleRelaxWeight);
+        if (hoveredCfg) {
+          this.scratchGazeTargetVec.copy(hoveredCfg.worldAnchor);
+          hasPropGazeTarget = true;
+        }
+      } else if (this.activeSubTarget) {
+        const activeCfg = SceneController.DIORAMA_SUB_TARGETS.find(
+          (t) =>
+            t.id === this.activeSubTarget!.subTargetId &&
+            t.actIndex === this.activeSubTarget!.actIndex
+        );
+        if (activeCfg) {
+          this.scratchGazeTargetVec.copy(activeCfg.worldAnchor);
+          hasPropGazeTarget = true;
+        }
       }
 
-      const gazeBlend = 1.0 - turnWeight;
-      const targetGazeYaw =
-        !this.isReducedMotion && gazeBlend > 0.001
-          ? THREE.MathUtils.clamp(this.mouseParallax.x * 0.14, -0.16, 0.16) * gazeBlend
-          : 0;
-      const targetGazePitch =
-        !this.isReducedMotion && gazeBlend > 0.001
-          ? THREE.MathUtils.clamp(-this.mouseParallax.y * 0.06, -0.07, 0.07) * gazeBlend
-          : 0;
+      let targetGazeYaw = 0;
+      let targetGazePitch = 0;
+      if (hasPropGazeTarget && gazeBlend > 0.001) {
+        const gx = this.scratchGazeTargetVec.x - this.avatarRig.position.x;
+        const gy =
+          this.scratchGazeTargetVec.y -
+          (this.avatarRig.position.y + this.companionModel.position.y + 1.45);
+        const gz = this.scratchGazeTargetVec.z - this.avatarRig.position.z;
+        let relYaw = Math.atan2(gx, gz) - (this.avatarRig.rotation.y + this.companionYawOffset);
+        while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+        while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+        targetGazeYaw = THREE.MathUtils.clamp(relYaw * 0.32, -0.24, 0.24) * gazeBlend;
+        targetGazePitch = THREE.MathUtils.clamp(-gy * 0.12, -0.12, 0.10) * gazeBlend;
+      } else if (!this.isReducedMotion && gazeBlend > 0.001) {
+        targetGazeYaw = THREE.MathUtils.clamp(this.mouseParallax.x * 0.14, -0.16, 0.16) * gazeBlend;
+        targetGazePitch = THREE.MathUtils.clamp(-this.mouseParallax.y * 0.06, -0.07, 0.07) * gazeBlend;
+      }
+
       if (this.isReducedMotion) {
-        this.companionGazeYaw = 0;
-        this.companionGazePitch = 0;
+        if (hasPropGazeTarget) {
+          this.companionGazeYaw = targetGazeYaw;
+          this.companionGazePitch = targetGazePitch;
+          this.applyCompanionHeadGaze(this.companionGazeYaw, this.companionGazePitch);
+        } else {
+          this.companionGazeYaw = 0;
+          this.companionGazePitch = 0;
+        }
       } else {
         this.companionGazeYaw = THREE.MathUtils.damp(this.companionGazeYaw, targetGazeYaw, 6.0, safeDelta);
         this.companionGazePitch = THREE.MathUtils.damp(this.companionGazePitch, targetGazePitch, 6.0, safeDelta);
@@ -3008,28 +3228,35 @@ export class SceneController {
     }
     this.companionModel.rotation.y = this.companionYawOffset;
 
-    // 4. Natural blinking & subtle warm smile on companion morph targets
-    if (this.companionEyelidMesh?.morphTargetDictionary && this.companionEyelidMesh.morphTargetInfluences) {
+    // 4. Natural blinking & calibrated warm smile on all companion morph meshes (0.26 / 0.36 / 0.48)
+    if (this.companionMorphMeshes.length > 0) {
       const blinkPhase = this.virtualTime % 4.2;
       const blinkVal =
         !this.isReducedMotion && blinkPhase > 4.02
           ? Math.sin(((blinkPhase - 4.02) / 0.18) * Math.PI)
           : 0.0;
-      const smileTarget = isGreeting ? 0.42 : isPresenting ? 0.24 : 0.12;
-      const smileVal = this.isReducedMotion ? 0.12 : smileTarget;
-      const dict = this.companionEyelidMesh.morphTargetDictionary;
-      const infl = this.companionEyelidMesh.morphTargetInfluences;
-      if (dict.eyeBlinkLeft !== undefined) infl[dict.eyeBlinkLeft] = blinkVal;
-      if (dict.eyeBlinkRight !== undefined) infl[dict.eyeBlinkRight] = blinkVal;
-      if (dict.mouthSmileLeft !== undefined) {
-        infl[dict.mouthSmileLeft] = this.isReducedMotion
-          ? smileVal
-          : THREE.MathUtils.damp(infl[dict.mouthSmileLeft] ?? 0, smileVal, 5.0, safeDelta);
-      }
-      if (dict.mouthSmileRight !== undefined) {
-        infl[dict.mouthSmileRight] = this.isReducedMotion
-          ? smileVal
-          : THREE.MathUtils.damp(infl[dict.mouthSmileRight] ?? 0, smileVal, 5.0, safeDelta);
+      const smileTarget =
+        this.companionActionState === 'intro' || this.companionActionState === 'greet'
+          ? 0.48
+          : this.companionActionState === 'present' || this.companionActionState === 'usher'
+            ? 0.36
+            : 0.26;
+      for (const morphMesh of this.companionMorphMeshes) {
+        const dict = morphMesh.morphTargetDictionary;
+        const infl = morphMesh.morphTargetInfluences;
+        if (!dict || !infl) continue;
+        if (dict.eyeBlinkLeft !== undefined) infl[dict.eyeBlinkLeft] = blinkVal;
+        if (dict.eyeBlinkRight !== undefined) infl[dict.eyeBlinkRight] = blinkVal;
+        if (dict.mouthSmileLeft !== undefined) {
+          infl[dict.mouthSmileLeft] = this.isReducedMotion
+            ? smileTarget
+            : THREE.MathUtils.damp(infl[dict.mouthSmileLeft] ?? 0, smileTarget, 5.0, safeDelta);
+        }
+        if (dict.mouthSmileRight !== undefined) {
+          infl[dict.mouthSmileRight] = this.isReducedMotion
+            ? smileTarget
+            : THREE.MathUtils.damp(infl[dict.mouthSmileRight] ?? 0, smileTarget, 5.0, safeDelta);
+        }
       }
     }
   }
@@ -3108,14 +3335,7 @@ export class SceneController {
 
     const { stIdx, w, camProgress } = this.getCanonicalStationProgress(sp);
     if (this.lastStationIndex !== stIdx) {
-      const prevIdx = this.lastStationIndex;
-      this.lastStationIndex = stIdx;
-      if (this.activeSubTarget?.actIndex !== stIdx) {
-        this.clearAllGestureTimers();
-      }
-      if (stIdx === 5 && prevIdx !== 5 && !this.isReducedMotion) {
-        this.act6ArrivalGreetUntil = this.virtualTime + 2.4;
-      }
+      this.handleStationChanged(this.lastStationIndex, stIdx);
     }
 
     const act1WeightFade = sp <= 0.08 ? 1.0 : THREE.MathUtils.clamp(1.0 - (sp - 0.08) / 0.08, 0.0, 1.0);
@@ -3218,6 +3438,17 @@ export class SceneController {
       if (this.scene.fog instanceof THREE.FogExp2) {
         this.scene.fog.color.copy(this.scratchBgColor);
       }
+      if (this.ambientLight) {
+        const currAmb = SceneController.ACT_AMBIENT_INTENSITIES[stIdx] ?? 0.58;
+        const nextAmb = SceneController.ACT_AMBIENT_INTENSITIES[nextIdx] ?? currAmb;
+        this.ambientLight.intensity = THREE.MathUtils.lerp(currAmb, nextAmb, w);
+        this.scratchAmbientColor.setHex(currPalette.fill);
+        if (w > 0) {
+          this.scratchNextColor.setHex(nextPalette.fill);
+          this.scratchAmbientColor.lerp(this.scratchNextColor, w);
+        }
+        this.ambientLight.color.copy(this.scratchAmbientBaseColor).lerp(this.scratchAmbientColor, 0.25);
+      }
 
       // Lighting tracking
       const rx = this.avatarRig.position.x;
@@ -3309,14 +3540,10 @@ export class SceneController {
             rz + THREE.MathUtils.lerp(0.6, 1.2, lightW)
           );
           this.plinthSpotLight.intensity = THREE.MathUtils.lerp(1.95, 2.35, lightW);
-          if (stIdx === 0) {
-            this.plinthSpotLight.color.setHex(0xf3e4cc);
-            if (w > 0) {
-              this.scratchNextColor.setHex(nextPalette.rim);
-              this.plinthSpotLight.color.lerp(this.scratchNextColor, w);
-            }
-          } else {
-            this.plinthSpotLight.color.setHex(0x00f2fe);
+          this.plinthSpotLight.color.setHex(stIdx === 0 ? 0xf3e4cc : currPalette.rim);
+          if (w > 0) {
+            this.scratchNextColor.setHex(nextPalette.rim);
+            this.plinthSpotLight.color.lerp(this.scratchNextColor, w);
           }
         }
       }
@@ -3377,19 +3604,25 @@ export class SceneController {
         }
       }
 
-      // Update Designer Vinyl Stylized Companion (baked AnimationMixer clips, skybridge walking & blink)
+      // Resolve companion action state & update Designer Vinyl Stylized Companion (baked AnimationMixer clips, skybridge walking & blink)
+      const companionTargetClip = this.resolveCompanionClipAndState(
+        safeDelta,
+        stIdx,
+        w,
+        act1WeightFade > 0.15,
+        tomeInspectActive,
+        badgeSurgeActive,
+        trophyPresentActive,
+        handshakeWaveActive,
+        interestFocusActive
+      );
       this.updateStylizedCompanion(
         safeDelta,
         stIdx,
         w,
         currStation,
         nextStation,
-        effectivePoseWeight,
-        tomeInspectActive,
-        badgeSurgeActive,
-        trophyPresentActive,
-        handshakeWaveActive,
-        interestFocusActive
+        companionTargetClip
       );
 
       // Update Stylized Character Rig Postures across Storyline Acts & Dynamic Pose Actions
@@ -3706,7 +3939,7 @@ export class SceneController {
     const summitBeaconLight = this.act4.getSummitBeaconLight();
     const horizonBeaconLight = this.act6.getBeaconLight();
 
-    if (summitBeaconLight) {
+    if (summitBeaconLight && !this.act4.isSummitPulsing()) {
       const distSummit = Math.abs(sp - 0.60);
       const summitTarget = distSummit < 0.12 ? (1.0 - distSummit / 0.12) * 2.4 : 0.0;
       summitBeaconLight.intensity = THREE.MathUtils.damp(summitBeaconLight.intensity, summitTarget, 12.0, safeDelta);
@@ -3734,18 +3967,21 @@ export class SceneController {
 
     if (this.scene.fog && (this.scene.fog as THREE.FogExp2).density !== undefined) {
       const fogExp = this.scene.fog as THREE.FogExp2;
-      if (sp <= 0.10) {
-        fogExp.density = 0.014;
-      } else if (sp >= 0.50 && sp <= 0.70) {
-        fogExp.density = 0.009;
-      } else {
-        fogExp.density = 0.011;
-      }
+      const currFog = SceneController.ACT_FOG_DENSITIES[stIdx] ?? 0.011;
+      const nextFog = SceneController.ACT_FOG_DENSITIES[nextIdx] ?? currFog;
+      const targetFogDensity = THREE.MathUtils.lerp(currFog, nextFog, w);
+      fogExp.density = this.isReducedMotion
+        ? targetFogDensity
+        : THREE.MathUtils.damp(fogExp.density, targetFogDensity, 6.0, safeDelta);
     }
 
     // Damp scroll velocity towards zero when scrolling stops
-    this.scrollVelocity = THREE.MathUtils.damp(this.scrollVelocity, 0.0, 25.0, safeDelta);
-    if (this.scrollVelocity < 0.05) this.scrollVelocity = 0.0;
+    if (!Number.isFinite(this.scrollVelocity)) {
+      this.scrollVelocity = 0.0;
+    } else {
+      this.scrollVelocity = THREE.MathUtils.damp(this.scrollVelocity, 0.0, 25.0, safeDelta);
+      if (this.scrollVelocity < 0.05) this.scrollVelocity = 0.0;
+    }
 
     // 4. Update Particle Systems, 6-Chapter Movie Sets & Continuous Sky Dome
     this.particleLattice.update(
@@ -3826,19 +4062,21 @@ export class SceneController {
     this.companionActiveClip = null;
     this.companionHeadBone = null;
     this.companionNeckBone = null;
-    this.companionLeftArmBone = null;
-    this.companionRightArmBone = null;
-    this.companionLeftForeArmBone = null;
-    this.companionRightForeArmBone = null;
-    this.companionArmRelaxQuats = null;
-    this.companionLastAppliedRelaxWeight = 0;
     this.companionIdleRelaxWeight = 0;
+    this.companionActionState = 'idle';
+    this.companionIdleDwellTime = 0;
+    this.introWelcomeUntil = 0;
+    this.explicitIntroUntil = 0;
+    this.usherTargetUntil = 0;
+    this.hasPlayedInitialIntro = false;
+    this.usherGazeTarget = null;
+    this.ambientLight = null;
     this.companionHasAppliedGaze = false;
     this.companionGazeYaw = 0;
     this.companionGazePitch = 0;
     this.companionNeckGazeInvQuat.identity();
     this.companionHeadGazeInvQuat.identity();
-    this.companionEyelidMesh = null;
+    this.companionMorphMeshes = [];
     this.companionModel = null;
     if (this.contactShadowTex) {
       this.contactShadowTex.dispose();

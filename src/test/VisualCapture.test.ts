@@ -373,6 +373,80 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
     });
     await settleRenderFrames(35);
 
+    // 1b. Companion Intro_Welcome & Gesture_Usher Full-Stage Captures (at Act 1 while isReducedMotion === true)
+    const introActionRes = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const sc = window.__sceneController;
+        if (!sc) return null;
+        sc.triggerSceneAction('intro_welcome');
+        sc.animateTick(0.016);
+        return {
+          clip: sc.getCompanionActiveClip(),
+          actionState: sc.getCompanionActionState(),
+        };
+      })()`,
+      returnByValue: true,
+    });
+    await settleRenderFrames(6);
+    const introBadgeRes = await send('Runtime.evaluate', {
+      expression: `document.querySelector('[data-testid="whisper-companion-state"]')?.getAttribute('data-companion-state') ?? null`,
+      returnByValue: true,
+    });
+    const act1IntroShot = await takeScreenshot('real_screen_act1_intro_welcome.png');
+
+    const usherActionRes = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const sc = window.__sceneController;
+        if (!sc) return null;
+        sc.triggerSceneAction('usher_target', { subTargetId: 'optical-core' });
+        sc.animateTick(0.016);
+        return {
+          clip: sc.getCompanionActiveClip(),
+          actionState: sc.getCompanionActionState(),
+        };
+      })()`,
+      returnByValue: true,
+    });
+    await settleRenderFrames(6);
+    const usherBadgeRes = await send('Runtime.evaluate', {
+      expression: `document.querySelector('[data-testid="whisper-companion-state"]')?.getAttribute('data-companion-state') ?? null`,
+      returnByValue: true,
+    });
+    const act1UsherShot = await takeScreenshot('real_screen_act1_usher.png');
+
+    const resetActionRes = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const sc = window.__sceneController;
+        if (!sc) return null;
+        sc.triggerSceneAction('reset_pose');
+        sc.animateTick(0.016);
+        return {
+          clip: sc.getCompanionActiveClip(),
+          actionState: sc.getCompanionActionState(),
+        };
+      })()`,
+      returnByValue: true,
+    });
+    await settleRenderFrames(6);
+    const resetBadgeRes = await send('Runtime.evaluate', {
+      expression: `document.querySelector('[data-testid="whisper-companion-state"]')?.getAttribute('data-companion-state') ?? null`,
+      returnByValue: true,
+    });
+    const companionActionMetrics = {
+      introClip: introActionRes?.result?.value?.clip ?? null,
+      introState: introActionRes?.result?.value?.actionState ?? null,
+      introBadgeState: introBadgeRes?.result?.value ?? null,
+      usherClip: usherActionRes?.result?.value?.clip ?? null,
+      usherState: usherActionRes?.result?.value?.actionState ?? null,
+      usherBadgeState: usherBadgeRes?.result?.value ?? null,
+      restoredClip: resetActionRes?.result?.value?.clip ?? null,
+      restoredState: resetActionRes?.result?.value?.actionState ?? null,
+      restoredBadgeState: resetBadgeRes?.result?.value ?? null,
+    };
+
     // 2. Act 1 -> 2 Transition: Synchronous camera and persona travel (DEF-09)
     await send('Runtime.evaluate', {
       awaitPromise: true,
@@ -1132,6 +1206,84 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
     await settleRenderFrames(6);
     await takeScreenshot('mobile_act1_portrait.png');
 
+    // 3b. Mobile (375x812) HUD Overlay & Multi-Act Rubric Captures
+    const mobileSheetOpenRes = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 380));
+        return document.querySelector('[data-testid="slide-over-inspection-sheet"]')?.getAttribute('data-sheet-open') ?? null;
+      })()`,
+      returnByValue: true,
+    });
+    await settleRenderFrames(8);
+    await takeScreenshot('mobile_act1_sheet_open.png');
+    await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 380));
+      })()`,
+    });
+    await settleRenderFrames(6);
+
+    const mobileDrawerOpenRes = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        document.querySelector('button[aria-label="Open Navigation Menu"]')?.click();
+        await new Promise((r) => setTimeout(r, 250));
+        return Boolean(document.querySelector('[aria-label="Mobile Navigation"]'));
+      })()`,
+      returnByValue: true,
+    });
+    await settleRenderFrames(6);
+    await takeScreenshot('mobile_menu_drawer.png');
+    await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        document.querySelector('button[aria-label="Close Navigation Menu"]')?.click();
+        await new Promise((r) => setTimeout(r, 200));
+      })()`,
+    });
+    await settleRenderFrames(6);
+
+    const mobileActCaptures: Array<[string, string]> = [
+      ['timeline', 'mobile_act2_academy.png'],
+      ['summit', 'mobile_act4_summit.png'],
+      ['ai-solutions', 'mobile_act5_frontier.png'],
+      ['contact', 'mobile_act6_portal.png'],
+    ];
+    for (const [sectionId, shotName] of mobileActCaptures) {
+      await send('Runtime.evaluate', {
+        awaitPromise: true,
+        expression: `(async () => {
+          const el = document.getElementById('${sectionId}');
+          if (el) el.scrollIntoView({ behavior: 'instant', block: 'start' });
+          window.dispatchEvent(new Event('scroll'));
+          await new Promise((r) => setTimeout(r, 120));
+          window.__sceneController?.animateTick(0.016);
+        })()`,
+      });
+      await settleRenderFrames(20);
+      await takeScreenshot(shotName);
+    }
+
+    // Restore Act 1 scroll cleanly before switching back to desktop 1280x800
+    await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        await new Promise((r) => setTimeout(r, 80));
+        window.__sceneController?.animateTick(0.016);
+      })()`,
+    });
+    await settleRenderFrames(6);
+    const mobileOverlayMetrics = {
+      sheetOpened: mobileSheetOpenRes?.result?.value === 'true',
+      drawerOpened: Boolean(mobileDrawerOpenRes?.result?.value),
+    };
+
     // 4. Real Smooth-Motion (prefers-reduced-motion: no-preference, CSS scroll-behavior: smooth active) timeline scrub & wheel interrupt checks
     await send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
@@ -1345,6 +1497,54 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       })()`,
     });
     await takeScreenshot('companion_act1_closeup.png');
+
+    await send('Runtime.evaluate', {
+      expression: `(() => {
+        const sc = window.__sceneController;
+        if (!sc) return;
+        sc.triggerSceneAction('intro_welcome');
+        sc.animateTick(0.016);
+        const renderer = sc.getRenderer();
+        const cam = sc.getCamera();
+        const rig = sc.getAvatarRig();
+        cam.fov = 42;
+        cam.position.set(rig.position.x - 0.50, rig.position.y + 0.02, rig.position.z + 1.66);
+        cam.lookAt(rig.position.x - 0.28, rig.position.y - 0.14, rig.position.z);
+        cam.updateProjectionMatrix();
+        cam.updateMatrixWorld(true);
+        renderer.render(sc.getScene(), cam);
+      })()`,
+    });
+    await takeScreenshot('companion_act1_closeup_intro.png');
+
+    await send('Runtime.evaluate', {
+      expression: `(() => {
+        const sc = window.__sceneController;
+        if (!sc) return;
+        sc.triggerSceneAction('usher_target', { subTargetId: 'optical-core' });
+        sc.animateTick(0.016);
+        const renderer = sc.getRenderer();
+        const cam = sc.getCamera();
+        const rig = sc.getAvatarRig();
+        cam.fov = 42;
+        cam.position.set(rig.position.x - 0.50, rig.position.y + 0.02, rig.position.z + 1.66);
+        cam.lookAt(rig.position.x - 0.28, rig.position.y - 0.14, rig.position.z);
+        cam.updateProjectionMatrix();
+        cam.updateMatrixWorld(true);
+        renderer.render(sc.getScene(), cam);
+      })()`,
+    });
+    await takeScreenshot('companion_act1_closeup_usher.png');
+
+    await send('Runtime.evaluate', {
+      expression: `(() => {
+        const sc = window.__sceneController;
+        if (!sc) return;
+        sc.triggerSceneAction('reset_pose');
+        sc.animateTick(0.016);
+      })()`,
+    });
+
     const dossierPortraitMetrics = dossierPortraitMetricsRes?.result?.value;
 
     ws.close();
@@ -1352,6 +1552,7 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
     return {
       act1Metrics: act1Metrics?.result?.value,
       explodedMetrics: explodedMetrics?.result?.value,
+      companionActionMetrics,
       transMetrics: transMetrics?.result?.value,
       act2Metrics: act2Metrics?.result?.value,
       act3Metrics: act3Metrics?.result?.value,
@@ -1363,11 +1564,14 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       shortDesktopMetrics: shortDesktopMetrics?.result?.value,
       tabletMetrics: tabletMetrics?.result?.value,
       mobileMetrics: mobileMetrics?.result?.value,
+      mobileOverlayMetrics,
       smoothMotionMetrics: smoothMotionMetrics?.result?.value,
       dossierPortraitMetrics,
       screenshots: {
         act1: act1Shot,
         act1Exploded: act1ExplodedShot,
+        act1Intro: act1IntroShot,
+        act1Usher: act1UsherShot,
         trans: transShot,
         act2: act2Shot,
         act3Crucible: act3CrucibleShot,
@@ -1464,6 +1668,19 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
         expect(results.explodedMetrics.tier1Y).toBeGreaterThan(0.65);
         expect(results.explodedMetrics.tier3Y).toBeLessThan(-0.55);
         expect(results.explodedMetrics.companionActiveClip).toBe('Gesture_Present');
+      }
+
+      // Verify Companion Intro_Welcome & Gesture_Usher Actions + HUD State Badge in real browser
+      if (results.companionActionMetrics) {
+        expect(results.companionActionMetrics.introClip).toBe('Intro_Welcome');
+        expect(results.companionActionMetrics.introState).toBe('intro');
+        expect(results.companionActionMetrics.introBadgeState).toBe('intro');
+        expect(results.companionActionMetrics.usherClip).toBe('Gesture_Usher');
+        expect(results.companionActionMetrics.usherState).toBe('usher');
+        expect(results.companionActionMetrics.usherBadgeState).toBe('usher');
+        expect(results.companionActionMetrics.restoredClip).toBe('Idle_Breathing');
+        expect(results.companionActionMetrics.restoredState).toBe('idle');
+        expect(results.companionActionMetrics.restoredBadgeState).toBe('idle');
       }
 
       // Verify DEF-09: Synchronous camera and avatar travel during Act 1 -> 2 transition
@@ -1584,6 +1801,11 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
         expect(results.mobileMetrics.mobileFov).toBeGreaterThan(46);
       }
 
+      if (results.mobileOverlayMetrics) {
+        expect(results.mobileOverlayMetrics.sheetOpened).toBe(true);
+        expect(results.mobileOverlayMetrics.drawerOpened).toBe(true);
+      }
+
       if (results.smoothMotionMetrics) {
         const sm = results.smoothMotionMetrics;
         expect(sm.htmlScrollBehavior).toBe('smooth');
@@ -1661,5 +1883,5 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  }, 150000);
+  }, 240000);
 });

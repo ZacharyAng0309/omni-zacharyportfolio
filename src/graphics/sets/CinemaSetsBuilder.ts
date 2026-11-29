@@ -31,6 +31,7 @@ export class CinemaSetsBuilder {
   private portalGates: Array<{
     group: THREE.Group;
     glowMats: THREE.MeshBasicMaterial[];
+    shardMat: THREE.MeshStandardMaterial;
     midSp: number;
   }> = [];
   private corridorShards: Array<{
@@ -1845,7 +1846,7 @@ export class CinemaSetsBuilder {
       rayRight.rotation.z = -0.28;
       gate.add(rayLeft, rayRight);
 
-      this.portalGates.push({ group: gate, glowMats: [glowMat, veilMat], midSp: def.midSp });
+      this.portalGates.push({ group: gate, glowMats: [glowMat, veilMat], shardMat, midSp: def.midSp });
       root.add(gate);
     });
 
@@ -1855,6 +1856,7 @@ export class CinemaSetsBuilder {
 
   public update(elapsedTime: number, isReducedMotion: boolean, scrollProgress: number = 0): void {
     // Gate Inter-Act Architectural Portals strictly inside mid-flight corridors (never clutters act stations)
+    const EDGE_BELL = Math.sin(0.04 * Math.PI);
     const transit = getCorridorTransitState(scrollProgress);
     for (let i = 0; i < this.portalGates.length; i++) {
       const portal = this.portalGates[i]!;
@@ -1862,11 +1864,14 @@ export class CinemaSetsBuilder {
       portal.group.visible = inCorridor;
       if (inCorridor) {
         const bell = transit.corridorBell;
+        const normBell = THREE.MathUtils.clamp((bell - EDGE_BELL) / (1.0 - EDGE_BELL), 0.0, 1.0);
+        const fade = THREE.MathUtils.smoothstep(normBell, 0.0, 0.25);
         const glowMat = portal.glowMats[0];
         const veilMat = portal.glowMats[1];
-        if (glowMat) glowMat.opacity = 0.25 + bell * 0.62;
-        if (veilMat) veilMat.opacity = (this.featheredBeamTex ? 0.17 : 0.06) * (0.35 + bell * 0.65);
-        portal.group.position.y = isReducedMotion ? -1.45 : -1.45 - (1.0 - bell) * 0.18;
+        if (glowMat) glowMat.opacity = (0.25 + bell * 0.62) * fade;
+        if (veilMat) veilMat.opacity = (this.featheredBeamTex ? 0.17 : 0.06) * (0.35 + bell * 0.65) * fade;
+        portal.shardMat.opacity = 0.85 * fade;
+        portal.group.position.y = isReducedMotion ? -1.45 : -1.45 - (1.0 - fade) * 0.18;
       }
     }
 

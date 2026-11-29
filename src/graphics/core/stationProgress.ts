@@ -64,12 +64,13 @@ export function getCorridorTransitState(sp: number): CorridorTransitState {
 
 export function isBackdropGroupVisible(actIndex: number, sp: number): boolean {
   if (actIndex <= 0) {
-    return sp >= -0.05 && sp <= 0.155;
+    return sp >= -0.05 && sp <= 0.16;
   }
   if (actIndex >= MAX_ACT_INDEX) {
     return sp >= 0.88 && sp <= 1.05;
   }
-  const minSp = actIndex * 0.2 - 0.12;
-  const maxSp = actIndex * 0.2 + 0.155;
+  const centerHundredths = actIndex * 20;
+  const minSp = (centerHundredths - 12) / 100;
+  const maxSp = (centerHundredths + 16) / 100;
   return sp >= minSp && sp <= maxSp;
 }

@@ -20,6 +20,8 @@
     --apple-accent-gold: #f5a623;
     --apple-accent-crimson: #ff375f;
     --apple-accent-emerald: #30d158;
+    --act-accent: #d4b483;
+    --act-accent-border: rgba(212, 180, 131, 0.34);
   }
 
   html {
@@ -195,7 +197,7 @@ body[data-stage-peek="true"] [data-peek-sheet][data-sheet-open="true"] {
 }
 
 .glass-acrylic:hover {
-  border-color: rgba(0, 242, 254, 0.28);
+  border-color: var(--act-accent-border, rgba(212, 180, 131, 0.34));
 }
 
 @keyframes marquee {

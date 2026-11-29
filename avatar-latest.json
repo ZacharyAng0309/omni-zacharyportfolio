@@ -1,30 +1,43 @@
 {
-  "latest_verified_review_version": "likeness-companion-v4.2",
-  "updated": "2026-11-25",
+  "latest_verified_review_version": "likeness-companion-v4.3",
+  "updated": "2026-11-29",
   "owner": "Antigravity",
-  "status": "Pixar-Anime Hero Likeness Companion v4.2 (zachary_companion.glb, 1,574,868 bytes / 1538.0 KB with EXT_meshopt_compression bits=16, 41,367 tris, 4 embedded WebPs <= 100 KB [58.6, 49.7, 76.3, 27.5] KB, 4 rest-0.0 facial morph targets [eyeBlinkLeft, eyeBlinkRight, mouthSmileLeft, mouthSmileRight], virtual bottom-cap hollow-shell stripper [open_front_neck=0, gaps_filled=0], Zone 2 88.2% occupancy & throat blend Z=1.332..1.378, calibrated Mat_Companion_GlassesMetal/Face) verified in Blender 5.2.2 LTS Cycles (verify_zachary_companion.py, Z=[-0.0007, 1.6274]), ShippedGlbContract.test.ts, live Chromium CDP VisualCapture.test.ts (17/17 suites, 168/168 tests, 9/9 baselines at 0.00% pixel diff), and root workstation suite (22/22 suites)",
+  "status": "Pixar-Anime Hero Likeness Companion v4.3 (zachary_companion.glb, 1,626,432 bytes / 1588.3 KB with EXT_meshopt_compression bits=16 & quat_bits=14, 41,367 tris, 4 embedded WebPs <= 100 KB [58.6, 46.8, 81.3, 27.1] KB, 4 rest-0.0 facial morph targets [eyeBlinkLeft, eyeBlinkRight, mouthSmileLeft, mouthSmileRight], 7 Slotted NLA clips including Intro_Welcome / Gesture_Usher / Idle_Confident_Shift, 0 BVHTree forearm & elbow-blend-ring torso overlaps across 499 evaluated frames, confident relaxed contrapposto idle posture clr_f1=[0.0221, 0.0224]m & dense z<=0.86 min=[0.0216, 0.0160]m & knee_flex=[9.78, 2.91] deg) verified in Blender 5.2.2 LTS Cycles (verify_zachary_companion.py, Z=[-0.0047, 1.6276]) and ShippedGlbContract.test.ts (3/3 passed)",
   "application_companion_model": {
     "path": "public/models/zachary_companion.glb",
-    "sha256": "44b27826d29da4ac5d1adfcdd91c4e0c6c0e7efac5ec3ab378f16d9f3075bb7a",
-    "bytes": 1574868,
+    "sha256": "826715b113c7f59edb4308a3b69fabe4b181b0a571433cad5ea9ea7398c8fcd7",
+    "bytes": 1626432,
     "meshes": 2,
     "materials": 5,
     "bones": 19,
     "tris": 41367,
-    "compression": "EXT_meshopt_compression (EXP_FILTER_BITS=16)",
+    "compression": "EXT_meshopt_compression (EXP_FILTER_BITS=16, QUAT_FILTER_BITS=14)",
     "embedded_textures": {
-      "Companion_Body_Baked": { "mime": "image/webp", "kb_approx": 58.6 },
-      "Zachary_Face_Normal": { "mime": "image/webp", "kb_approx": 49.7 },
-      "Zachary_Face_HD": { "mime": "image/webp", "kb_approx": 76.3 },
-      "Zachary_Face_MR": { "mime": "image/webp", "kb_approx": 27.5 }
+      "Companion_Body_Baked": { "mime": "image/webp", "bytes": 60024, "kb_approx": 58.6 },
+      "Zachary_Face_Normal": { "mime": "image/webp", "bytes": 47964, "kb_approx": 46.8 },
+      "Zachary_Face_HD": { "mime": "image/webp", "bytes": 83250, "kb_approx": 81.3 },
+      "Zachary_Face_MR": { "mime": "image/webp", "bytes": 27762, "kb_approx": 27.1 }
     },
-    "z_bounds_m": [-0.0007, 1.6274],
-    "provenance": "v4.2 build from scripts/rig_likeness_companion.py (148717 bytes, sha256=898c71f1ba033ee7196233ed93e2a334a5ef3c282aa44990133dc951121287cd) on raw_companion.glb + hd_bust_v4_anime.glb + 02_hd_bust_glasses_off.png",
+    "z_bounds_m": [-0.0047, 1.6276],
+    "posture_metrics": {
+      "torso_half_width_m": 0.1816,
+      "arm_clearance_f1_m": { "Left": 0.0221, "Right": 0.0224 },
+      "arm_clearance_f19_m": { "Left": 0.0232, "Right": 0.0167 },
+      "idle_dense_z_le_086_min_clearance_m": { "Left": 0.0216, "Left_frame": 52.0, "Right": 0.0160, "Right_frame": 34.5 },
+      "dense_bvhtree_overlaps_7_clips_499_frames": 0,
+      "knee_flex_deg": { "Left": 9.78, "Right": 2.91 },
+      "head_euler_deg": { "ex": -1.49, "ey": 0.20 },
+      "spine1_ex_deg": -1.20
+    },
+    "provenance": "v4.3 build from scripts/rig_likeness_companion.py (153798 bytes, sha256=12f0be3ec951272e931df0b91fb3490a8312aabc704e2015eea017704ad82b4d) on raw_companion.glb + hd_bust_v4_anime.glb + 02_hd_bust_glasses_off.png",
     "animations": [
       "Idle_Breathing",
       "Walk_Forward",
       "Gesture_Present",
-      "Turn_Greet"
+      "Turn_Greet",
+      "Intro_Welcome",
+      "Gesture_Usher",
+      "Idle_Confident_Shift"
     ],
     "morphTargets": [
       "eyeBlinkLeft",
@@ -42,12 +55,20 @@
     },
     "blender_verification": {
       "script": "scripts/verify_zachary_companion.py",
+      "script_bytes": 35203,
+      "script_sha256": "cb1c0eb397cfe0feaf14ec92656fc631ad4b55b29e8c098e67a1f1c540bf238f",
       "blender_version": "5.2.2 LTS",
-      "verified_at": "2026-11-25",
-      "sheet": "screenshots/zachary_companion_blender_review.png"
+      "verified_at": "2026-11-29",
+      "sheet": "screenshots/zachary_companion_blender_review.png",
+      "sheet_bytes": 2849911,
+      "sheet_sha256": "ac2cccca29b182039a93b77c2294c346300cccec9693efd839980dc016deeb52",
+      "actions_sheet": "screenshots/zachary_companion_actions_review.png",
+      "actions_sheet_bytes": 1215382,
+      "actions_sheet_sha256": "5f509328bc8124d3c289cc5119e22b9ff959ba804d5b9468bf617b5bc5a1f45c"
     },
     "review_sheets": [
       "screenshots/zachary_companion_blender_review.png",
+      "screenshots/zachary_companion_actions_review.png",
       "artifacts/companion-v4-anime/v4_anime_face_checkpoint.png"
     ]
   },

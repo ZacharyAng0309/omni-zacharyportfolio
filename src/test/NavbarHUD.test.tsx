@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { NavbarHUD } from '../components/NavbarHUD';
+import { SlideOverInspectionSheet } from '../components/SlideOverInspectionSheet';
 
 describe('NavbarHUD Component', () => {
   beforeEach(() => {
@@ -143,5 +144,139 @@ describe('NavbarHUD Component', () => {
     expect(document.body.style.overflow).toBe('');
 
     document.body.removeChild(heroEl);
+  });
+
+  it('sets aria-current="page" on active desktop & mobile items, aria-pressed on Audio/Reduced Motion toggles, traps Tab focus in mobile dialog, restores focus on close, and uses warm accent tokens without text-cyan-400', () => {
+    const { container } = render(
+      <NavbarHUD
+        activeSection="vault"
+        isReducedMotion={true}
+        isAudioEnabled={true}
+        onToggleReducedMotion={vi.fn()}
+        onToggleAudio={vi.fn()}
+      />
+    );
+
+    const desktopVaultBtn = screen.getByRole('button', { name: '03. Mastery' });
+    expect(desktopVaultBtn.getAttribute('aria-current')).toBe('page');
+    expect(desktopVaultBtn.className).toContain('text-white');
+    expect(desktopVaultBtn.className).toContain('font-semibold');
+
+    const desktopHeroBtn = screen.getByRole('button', { name: '01. Overview' });
+    expect(desktopHeroBtn.getAttribute('aria-current')).toBeNull();
+
+    const audioBtn = screen.getByRole('button', { name: 'Mute Procedural Web Audio' });
+    expect(audioBtn.getAttribute('aria-pressed')).toBe('true');
+
+    const motionBtn = screen.getByRole('button', { name: 'Enable 3D Animations' });
+    expect(motionBtn.getAttribute('aria-pressed')).toBe('true');
+
+    expect(container.innerHTML).not.toContain('text-cyan-400');
+
+    const menuBtn = screen.getByLabelText('Open Navigation Menu');
+    menuBtn.focus();
+    fireEvent.click(menuBtn);
+
+    const drawer = screen.getByRole('dialog', { name: 'Mobile Navigation' });
+    expect(drawer.getAttribute('aria-modal')).toBe('true');
+    expect(drawer.className).toContain('bg-[#12100e]/95');
+    expect(container.innerHTML).not.toContain('text-cyan-400');
+
+    const focusableInDrawer = drawer.querySelectorAll<HTMLElement>('button, a');
+    const firstEl = focusableInDrawer[0]!;
+    const lastEl = focusableInDrawer[focusableInDrawer.length - 1]!;
+    expect(document.activeElement).toBe(firstEl);
+
+    const mobileVaultBtn = Array.from(drawer.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('03. Mastery')
+    );
+    expect(mobileVaultBtn?.getAttribute('aria-current')).toBe('page');
+
+    // Shift+Tab on first element wraps to last
+    fireEvent.keyDown(window, { key: 'Shift' });
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(lastEl);
+
+    // Tab on last element wraps to first
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: false });
+    expect(document.activeElement).toBe(firstEl);
+
+    // Closing via Escape restores focus to the hamburger button trigger
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Mobile Navigation' })).toBeNull();
+    expect(document.activeElement).toBe(menuBtn);
+  });
+
+  describe('Viewport Resize & Dual-Overlay Escape Isolation', () => {
+    const origWidth = window.innerWidth;
+
+    afterEach(() => {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    });
+
+    it('auto-closes mobile drawer, clears body scroll lock, and removes Tab trap when viewport widens >= 1024px', () => {
+      Object.defineProperty(window, 'innerWidth', { value: 375, configurable: true });
+      render(
+        <NavbarHUD
+          activeSection="hero"
+          isReducedMotion={false}
+          onToggleReducedMotion={vi.fn()}
+        />
+      );
+
+      fireEvent.click(screen.getByLabelText('Open Navigation Menu'));
+      expect(screen.getByRole('dialog', { name: 'Mobile Navigation' })).toBeDefined();
+      expect(document.body.style.overflow).toBe('hidden');
+
+      act(() => {
+        Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(screen.queryByRole('dialog', { name: 'Mobile Navigation' })).toBeNull();
+      expect(document.body.style.overflow).toBe('');
+
+      // Desktop navigation Tab event is no longer trapped
+      const desktopBtn = screen.getByRole('button', { name: '01. Overview' });
+      desktopBtn.focus();
+      const tabEv = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      window.dispatchEvent(tabEv);
+      expect(tabEv.defaultPrevented).toBe(false);
+    });
+
+    it('closes only Mobile Navigation on first Escape when SlideOverInspectionSheet is also open, then closes sheet on second Escape', () => {
+      const onCloseSheet = vi.fn();
+      render(
+        <>
+          <SlideOverInspectionSheet
+            isOpen={true}
+            activeActIndex={0}
+            activeSubTargetId={null}
+            onClose={onCloseSheet}
+            onSelectAct={vi.fn()}
+            onSelectSubTarget={vi.fn()}
+            onSelectCaseStudy={vi.fn()}
+            onInspectPressModal={vi.fn()}
+          />
+          <NavbarHUD
+            activeSection="hero"
+            isReducedMotion={false}
+            onToggleReducedMotion={vi.fn()}
+          />
+        </>
+      );
+
+      fireEvent.click(screen.getByLabelText('Open Navigation Menu'));
+      expect(screen.getByRole('dialog', { name: 'Mobile Navigation' })).toBeDefined();
+
+      // First Escape closes only the top-most mobile menu
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Mobile Navigation' })).toBeNull();
+      expect(onCloseSheet).not.toHaveBeenCalled();
+
+      // Second Escape closes SlideOverInspectionSheet
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCanonicalStationProgress } from '../core/stationProgress';
 import cinemaSkyVert from './cinemaSky.vert.glsl?raw';
 import cinemaSkyFrag from './cinemaSky.frag.glsl?raw';
 
@@ -133,35 +134,34 @@ export function createCinemaSkyDome(): CinemaSkyController {
   ): void => {
     mesh.position.copy(cameraPos);
 
-    const clampedSp = THREE.MathUtils.clamp(scrollProgress, 0, 1);
-    const segment = clampedSp * 5.0;
-    const idx = Math.min(Math.floor(segment), 4);
-    const w = segment - idx;
+    const { stIdx, w } = getCanonicalStationProgress(scrollProgress);
+    const idx = Math.min(stIdx, CINEMA_SKY_PALETTES.length - 2);
+    const blend = stIdx >= CINEMA_SKY_PALETTES.length - 1 ? 1.0 : w;
 
     const a = CINEMA_SKY_PALETTES[idx]!;
     const b = CINEMA_SKY_PALETTES[idx + 1]!;
 
     (uniforms['uZenithColor']!.value as THREE.Color)
       .setHex(a.zenith)
-      .lerp(nextZenith.setHex(b.zenith), w);
+      .lerp(nextZenith.setHex(b.zenith), blend);
     (uniforms['uHorizonColor']!.value as THREE.Color)
       .setHex(a.horizon)
-      .lerp(nextHorizon.setHex(b.horizon), w);
+      .lerp(nextHorizon.setHex(b.horizon), blend);
     (uniforms['uGlowColor']!.value as THREE.Color)
       .setHex(a.glow)
-      .lerp(nextGlow.setHex(b.glow), w);
+      .lerp(nextGlow.setHex(b.glow), blend);
     (uniforms['uNadirColor']!.value as THREE.Color)
       .setHex(a.nadir)
-      .lerp(nextNadir.setHex(b.nadir), w);
+      .lerp(nextNadir.setHex(b.nadir), blend);
 
     const sunVec = uniforms['uSunDir']!.value as THREE.Vector3;
     sunVec.set(a.sunDir[0], a.sunDir[1], a.sunDir[2]);
     nextSun.set(b.sunDir[0], b.sunDir[1], b.sunDir[2]);
-    sunVec.lerp(nextSun, w).normalize();
+    sunVec.lerp(nextSun, blend).normalize();
 
-    uniforms['uGlowIntensity']!.value = THREE.MathUtils.lerp(a.glowIntensity, b.glowIntensity, w);
-    uniforms['uNebulaIntensity']!.value = THREE.MathUtils.lerp(a.nebulaIntensity, b.nebulaIntensity, w);
-    uniforms['uStarIntensity']!.value = THREE.MathUtils.lerp(a.starIntensity, b.starIntensity, w);
+    uniforms['uGlowIntensity']!.value = THREE.MathUtils.lerp(a.glowIntensity, b.glowIntensity, blend);
+    uniforms['uNebulaIntensity']!.value = THREE.MathUtils.lerp(a.nebulaIntensity, b.nebulaIntensity, blend);
+    uniforms['uStarIntensity']!.value = THREE.MathUtils.lerp(a.starIntensity, b.starIntensity, blend);
     uniforms['uTime']!.value = isReducedMotion ? 0 : time;
   };
 

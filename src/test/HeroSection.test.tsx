@@ -177,7 +177,7 @@ describe('HeroSection Component', () => {
     );
 
     // Should now be highlighted
-    expect(spectaclesBtn.className).toContain('bg-cyan-500/30');
+    expect(spectaclesBtn.className).toContain('bg-[#c8a97e]/25');
 
     // External auto-return or reset dispatch
     fireEvent(
@@ -217,5 +217,23 @@ describe('HeroSection Component', () => {
     expect(block3?.className).toContain('lg:col-span-7');
     expect(block3?.textContent).toContain('Begin Growth Journey');
     expect(block3?.textContent).toContain('GLOBAL RANK');
+  });
+
+  it('disables 3D tilt, kinetic-skew, and pulse animations when isReducedMotion is true', () => {
+    const { container } = render(
+      <HeroSection onExploreClick={vi.fn()} onCaseStudiesClick={vi.fn()} isReducedMotion={true} />
+    );
+
+    const h1 = container.querySelector('h1');
+    expect(h1?.className).not.toContain('kinetic-skew');
+    expect(container.querySelector('.animate-pulse')).toBeNull();
+
+    const tiltWrapper = container.querySelector('.max-w-sm') as HTMLElement | null;
+    expect(tiltWrapper).not.toBeNull();
+    Object.defineProperty(tiltWrapper!, 'getBoundingClientRect', {
+      value: () => ({ left: 0, top: 0, width: 300, height: 400 }),
+    });
+    fireEvent.mouseMove(tiltWrapper!, { clientX: 250, clientY: 50 });
+    expect(tiltWrapper!.style.transform).toBe('none');
   });
 });

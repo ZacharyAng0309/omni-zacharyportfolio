@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createElement } from 'react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import * as THREE from 'three';
 import { SceneController, PortfolioEngine } from '../graphics/SceneController';
+import { SpatialStageControlDock } from '../components/SpatialStageControlDock';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SCAN_MATERIAL } from '../domain/contracts';
 
@@ -2564,7 +2567,7 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
       controller.dispose();
     });
 
-    it('smoothly interpolates Skybridge lighting intensities without step jumps and damps companion idle arm relaxation', () => {
+    it('smoothly interpolates Skybridge lighting intensities without step jumps and preserves unaltered Blender Idle_Breathing arm posture (zero arm-relax fighting)', () => {
       const controller = new SceneController(container);
       controller.setReducedMotion(false);
       const scene = controller.getScene();
@@ -2595,26 +2598,25 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
       expect(keyLight!.intensity).toBeCloseTo(3.8, 3);
       expect(rimLight!.intensity).toBeCloseTo(4.5, 3);
 
-      // Verify smooth exponential damping on stylized companion idle arm relaxation weight
+      // Verify zero runtime arm-relax fighting so Blender's confident Idle_Breathing renders unaltered
       const compGroup = new THREE.Group();
-      for (const boneName of ['LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm']) {
-        const b = new THREE.Bone();
-        b.name = boneName;
-        compGroup.add(b);
-      }
+      const leftArm = new THREE.Bone();
+      leftArm.name = 'LeftArm';
+      const rightArm = new THREE.Bone();
+      rightArm.name = 'RightArm';
+      compGroup.add(leftArm, rightArm);
       const idleClip = new THREE.AnimationClip('Idle_Breathing', 1.0, []);
       const walkClip = new THREE.AnimationClip('Walk_Forward', 1.0, []);
       controller.applyLoadedStylizedCompanion({ scene: compGroup, animations: [idleClip, walkClip] });
-      expect(controller.getCompanionIdleRelaxWeight()).toBeCloseTo(1.0, 3);
+      expect(controller.getCompanionIdleRelaxWeight()).toBe(0);
+      expect(leftArm.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0, 5);
+      expect(rightArm.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0, 5);
 
       controller.updateScroll(0.12);
-      for (let i = 0; i < 5; i++) controller.animateTick(0.016);
-      const midWeight = controller.getCompanionIdleRelaxWeight();
-      expect(midWeight).toBeGreaterThan(0.1);
-      expect(midWeight).toBeLessThan(0.9);
-
-      for (let i = 0; i < 35; i++) controller.animateTick(0.016);
-      expect(controller.getCompanionIdleRelaxWeight()).toBeLessThan(0.05);
+      controller.animateTick(0.016);
+      expect(controller.getCompanionActiveClip()).toBe('Walk_Forward');
+      expect(controller.getCompanionActionState()).toBe('walk');
+      expect(controller.getCompanionIdleRelaxWeight()).toBe(0);
 
       controller.dispose();
     });
@@ -3437,6 +3439,416 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
       expect(Math.abs(headBone.rotation.y)).toBeLessThan(0.02);
       expect(Math.abs(neckBone.rotation.y)).toBeLessThan(0.02);
       expect(Math.abs(headBone.rotation.x)).toBeLessThan(0.02);
+
+      controller.dispose();
+    });
+
+    it('calibrates key light 1024x1024 shadows, modulates AmbientLight & plinthSpotLight rim colors per act, and smoothly damps Exp2 fog density', () => {
+      const controller = new SceneController(container);
+      const scene = controller.getScene();
+      const keyLight = scene.children.find(
+        (obj): obj is THREE.DirectionalLight => obj instanceof THREE.DirectionalLight && obj.castShadow
+      );
+      const ambientLight = scene.children.find(
+        (obj): obj is THREE.AmbientLight => obj instanceof THREE.AmbientLight
+      );
+      const plinthSpot = scene.children.find(
+        (obj): obj is THREE.SpotLight => obj instanceof THREE.SpotLight
+      );
+      const fogExp = scene.fog as THREE.FogExp2;
+
+      expect(keyLight).toBeDefined();
+      expect(keyLight!.shadow.mapSize.x).toBe(1024);
+      expect(keyLight!.shadow.mapSize.y).toBe(1024);
+      expect(keyLight!.shadow.camera.left).toBe(-4.5);
+      expect(keyLight!.shadow.camera.right).toBe(4.5);
+      expect(keyLight!.shadow.bias).toBeCloseTo(-0.0005, 5);
+      expect(keyLight!.shadow.normalBias).toBeCloseTo(0.025, 4);
+
+      expect(ambientLight).toBeDefined();
+      expect(plinthSpot).toBeDefined();
+
+      // Act 2 (sp = 0.20) & Act 4 (sp = 0.60): plinthSpotLight tracks per-act rim color (never hardcoded 0x00f2fe)
+      controller.updateScroll(0.20);
+      controller.animateTick(0.016);
+      expect(plinthSpot!.color.getHex()).toBe(SceneController.ACT_ATMOSPHERE_PALETTES[1]!.rim);
+      const act2AmbientInt = ambientLight!.intensity;
+      const act2AmbientHex = ambientLight!.color.getHex();
+
+      controller.updateScroll(0.60);
+      controller.animateTick(0.016);
+      expect(plinthSpot!.color.getHex()).toBe(SceneController.ACT_ATMOSPHERE_PALETTES[3]!.rim);
+      expect(ambientLight!.intensity).not.toBeCloseTo(act2AmbientInt, 3);
+      expect(ambientLight!.color.getHex()).not.toBe(act2AmbientHex);
+
+      // Fog density smoothly damps toward Act 4 target instead of snapping
+      const fogAfterOneTick = fogExp.density;
+      expect(fogAfterOneTick).toBeLessThan(0.014);
+      expect(fogAfterOneTick).toBeGreaterThan(0.0086);
+      for (let i = 0; i < 40; i++) controller.animateTick(0.016);
+      expect(fogExp.density).toBeCloseTo(0.0085, 3);
+
+      controller.dispose();
+    });
+
+    it('wires hover raycast to active/inactive Act setHoveredProp & SoundEngine.playHoverTick, Act2 cycleVolume, Act4 pulse_summit with isSummitPulsing guard, and single-fire act sound transitions', () => {
+      const controller = new SceneController(container);
+      const sound = controller.getSoundEngine();
+      const hoverTickSpy = vi.spyOn(sound, 'playHoverTick');
+      const actAtmosphereSpy = vi.spyOn(sound, 'setActAtmosphere');
+      const actTransitionSpy = vi.spyOn(sound, 'playActTransition');
+
+      // 1. Act transition soundscape fires once when crossing acts (not duplicated across updateScroll + animateTick)
+      controller.updateScroll(0.20);
+      controller.animateTick(0.016);
+      expect(actAtmosphereSpy).toHaveBeenCalledTimes(1);
+      expect(actAtmosphereSpy).toHaveBeenCalledWith(1);
+      expect(actTransitionSpy).toHaveBeenCalledTimes(1);
+      expect(actTransitionSpy).toHaveBeenCalledWith(0, 1);
+
+      // 2. Act 2 tome_inspect cycles volume; selectSubTarget preserves chosen volume
+      const act2 = (controller as unknown as { act2: { getSelectedVolumeId(): string; setHoveredProp(id: string | null): void } }).act2;
+      const act1 = (controller as unknown as { act1: { setHoveredProp(id: string | null): void } }).act1;
+      const initialVol = act2.getSelectedVolumeId();
+      controller.triggerSceneAction('tome_inspect');
+      const cycledVol = act2.getSelectedVolumeId();
+      expect(cycledVol).not.toBe(initialVol);
+      controller.selectSubTarget(1, 'vol-2', { emitCallback: false });
+      expect(act2.getSelectedVolumeId()).toBe('vol-2');
+      controller.clearSubTargetFocus();
+
+      // 3. Act 4 pulse_summit triggers triggerSummitPulse(3.0) and SceneController does NOT overwrite summitBeaconLight while pulsing
+      controller.updateScroll(0.60);
+      controller.animateTick(0.016);
+      const act4 = (controller as unknown as { act4: { isSummitPulsing(): boolean; getSummitBeaconLight(): THREE.PointLight } }).act4;
+      controller.triggerSceneAction('pulse_summit');
+      expect(act4.isSummitPulsing()).toBe(true);
+      controller.animateTick(0.5);
+      // During peak of 3.0s pulse, Act4Summit sets intensity > 3.5; SceneController's 2.4 ceiling must NOT overwrite it
+      expect(act4.getSummitBeaconLight().intensity).toBeGreaterThan(3.5);
+
+      // 4. Hover raycast updates active act setHoveredProp, clears inactive acts, fires playHoverTick once per entry, and clears on sheet open
+      controller.updateScroll(0.0);
+      controller.animateTick(0.016);
+      const act1HoverSpy = vi.spyOn(act1, 'setHoveredProp');
+      const act2HoverSpy = vi.spyOn(act2, 'setHoveredProp');
+      const coreGroup = controller.getEnterpriseAIEngine()!;
+      const hitMesh = new THREE.Mesh(new THREE.BoxGeometry(12, 12, 0.5), new THREE.MeshBasicMaterial());
+      const camPos = new THREE.Vector3();
+      const camDir = new THREE.Vector3();
+      controller.getCamera().getWorldPosition(camPos);
+      controller.getCamera().getWorldDirection(camDir);
+      const hitWorld = camPos.clone().add(camDir.multiplyScalar(2.0));
+      coreGroup.worldToLocal(hitWorld);
+      hitMesh.position.copy(hitWorld);
+      hitMesh.userData = { type: 'subTargetProp', actIndex: 0, subTargetId: 'strategy-table' };
+      coreGroup.add(hitMesh);
+      controller.getScene().updateMatrixWorld(true);
+      controller.getCamera().updateMatrixWorld(true);
+
+      const perfNowSpy = vi.spyOn(performance, 'now').mockReturnValue(1000);
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 512, clientY: 384 }));
+      expect(act1HoverSpy).toHaveBeenCalledWith('strategy-table');
+      expect(act2HoverSpy).toHaveBeenCalledWith(null);
+      expect(hoverTickSpy).toHaveBeenCalledTimes(1);
+
+      // Repeated hover on same prop does not re-fire hoverTick
+      perfNowSpy.mockReturnValue(1100);
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 512, clientY: 384 }));
+      expect(hoverTickSpy).toHaveBeenCalledTimes(1);
+
+      // Opening inspection sheet clears hover cursor & active act hover
+      controller.setSheetOpen(true);
+      expect(act1HoverSpy).toHaveBeenLastCalledWith(null);
+
+      perfNowSpy.mockRestore();
+      controller.dispose();
+    });
+
+    it('orchestrates all 7 companion NLA clips (Intro_Welcome, Gesture_Usher, Idle_Confident_Shift, smile calibration, reduced-motion determinism, prop gaze, and no 3-way PropertyMixer stacking)', () => {
+      const controller = new SceneController(container);
+      const compGroup = new THREE.Group();
+      const neckBone = new THREE.Bone();
+      neckBone.name = 'Neck';
+      const headBone = new THREE.Bone();
+      headBone.name = 'Head';
+      neckBone.add(headBone);
+
+      const bodyGroup = new THREE.Group();
+      bodyGroup.name = 'SM_Companion_Body';
+      const faceMesh1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshStandardMaterial());
+      faceMesh1.name = 'SM_Companion_Body_1';
+      faceMesh1.morphTargetDictionary = {
+        eyeBlinkLeft: 0,
+        eyeBlinkRight: 1,
+        mouthSmileLeft: 2,
+        mouthSmileRight: 3,
+      };
+      faceMesh1.morphTargetInfluences = [0, 0, 0, 0];
+      const faceMesh2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshStandardMaterial());
+      faceMesh2.name = 'SM_Companion_Body_2';
+      faceMesh2.morphTargetDictionary = {
+        eyeBlinkLeft: 0,
+        eyeBlinkRight: 1,
+        mouthSmileLeft: 2,
+        mouthSmileRight: 3,
+      };
+      faceMesh2.morphTargetInfluences = [0, 0, 0, 0];
+      bodyGroup.add(faceMesh1, faceMesh2);
+      compGroup.add(neckBone, bodyGroup);
+
+      const mkClip = (name: string, duration: number) =>
+        new THREE.AnimationClip(name, duration, [
+          new THREE.QuaternionKeyframeTrack('Head.quaternion', [0, duration], [0, 0, 0, 1, 0, 0, 0, 1]),
+        ]);
+
+      const clips = [
+        mkClip('Idle_Breathing', 3.0),
+        mkClip('Walk_Forward', 1.0),
+        mkClip('Gesture_Present', 2.0),
+        mkClip('Turn_Greet', 2.0),
+        mkClip('Intro_Welcome', 3.0),
+        mkClip('Gesture_Usher', 2.5),
+        mkClip('Idle_Confident_Shift', 4.0),
+      ];
+
+      // 1. Under prefers-reduced-motion: reduce, initial load at sp = 0 MUST stay Idle_Breathing
+      controller.setReducedMotion(true);
+      controller.applyLoadedStylizedCompanion({ scene: compGroup, animations: clips });
+      expect(controller.getCompanionMorphMeshes()).toHaveLength(2);
+      controller.animateTick(0.016);
+      expect(controller.getCompanionActiveClip()).toBe('Idle_Breathing');
+      expect(controller.getCompanionActionState()).toBe('idle');
+      expect(faceMesh1.morphTargetInfluences[2]).toBeCloseTo(0.26, 2);
+      expect(faceMesh2.morphTargetInfluences[2]).toBeCloseTo(0.26, 2);
+
+      // 2. Deterministic intro_welcome & usher_target even when isReducedMotion === true (scrubs to 0.5 * dur peak pose)
+      const mixer = controller.getCompanionAnimationMixer()!;
+      controller.triggerSceneAction('intro_welcome');
+      controller.animateTick(0.016);
+      expect(controller.getCompanionActiveClip()).toBe('Intro_Welcome');
+      expect(controller.getCompanionActionState()).toBe('intro');
+      expect(mixer.existingAction(clips[4]!)!.time).toBeCloseTo(1.5, 2);
+      expect(faceMesh1.morphTargetInfluences[2]).toBeCloseTo(0.48, 2);
+      expect(faceMesh2.morphTargetInfluences[2]).toBeCloseTo(0.48, 2);
+
+      controller.triggerSceneAction('usher_target', { subTargetId: 'optical-core' });
+      controller.animateTick(0.016);
+      expect(controller.getCompanionActiveClip()).toBe('Gesture_Usher');
+      expect(controller.getCompanionActionState()).toBe('usher');
+      expect(controller.getStylizedCompanionModel()!.rotation.y).toBeCloseTo(-0.18, 2);
+      expect(mixer.existingAction(clips[5]!)!.time).toBeCloseTo(1.25, 2);
+      expect(faceMesh1.morphTargetInfluences[2]).toBeCloseTo(0.36, 2);
+      expect(faceMesh2.morphTargetInfluences[2]).toBeCloseTo(0.36, 2);
+      // Prop gaze aimed subtly toward optical-core under PropertyMixer safety bounds
+      expect(Math.abs(headBone.rotation.y)).toBeGreaterThan(0.005);
+      expect(Math.abs(headBone.rotation.y)).toBeLessThan(0.25);
+
+      controller.triggerSceneAction('reset_pose');
+      // Eagerly resets companionActionState before next tick
+      expect(controller.getCompanionActionState()).toBe('idle');
+      controller.animateTick(0.016);
+      expect(controller.getCompanionActiveClip()).toBe('Idle_Breathing');
+      expect(controller.getCompanionActionState()).toBe('idle');
+      controller.dispose();
+
+      // 3. Normal motion: Hero arrival plays Intro_Welcome once (3.0s), transitions to Idle_Breathing, then dwells into Idle_Confident_Shift
+      const c2 = new SceneController(container);
+      c2.setReducedMotion(false);
+      const compGroup2 = compGroup.clone();
+      c2.applyLoadedStylizedCompanion({ scene: compGroup2, animations: clips });
+      const c2Morphs = c2.getCompanionMorphMeshes();
+      expect(c2Morphs).toHaveLength(2);
+      c2.animateTick(0.016);
+      expect(c2.getCompanionActiveClip()).toBe('Intro_Welcome');
+      expect(c2.getCompanionActionState()).toBe('intro');
+
+      // Rapid switching (intro -> usher -> present -> greet) never accumulates >2 running actions in PropertyMixer
+      const m2 = c2.getCompanionAnimationMixer()!;
+      const countRunningActions = () =>
+        clips.filter((c) => m2.existingAction(c)?.isRunning()).length;
+      c2.triggerSceneAction('usher_target');
+      c2.animateTick(0.05);
+      c2.triggerSceneAction('keynote_present');
+      c2.animateTick(0.05);
+      c2.triggerSceneAction('handshake_wave');
+      c2.animateTick(0.05);
+      expect(countRunningActions()).toBeLessThanOrEqual(2);
+
+      // Clear actions, return to idle, and verify periodic Idle_Confident_Shift variation after 7s dwell
+      c2.triggerSceneAction('reset_pose');
+      expect(c2.getCompanionActionState()).toBe('idle');
+      c2.animateTick(0.1);
+      expect(c2.getCompanionActiveClip()).toBe('Idle_Breathing');
+      for (let i = 0; i < 72; i++) c2.animateTick(0.1);
+      expect(c2.getCompanionActiveClip()).toBe('Idle_Confident_Shift');
+      expect(c2.getCompanionActionState()).toBe('idle');
+
+      // Advance into blink window (virtualTime % 4.2 > 4.02) and confirm BOTH primitives receive blink & smile weights
+      for (let i = 0; i < 10; i++) c2.animateTick(0.09);
+      c2.animateTick(0.01);
+      expect(c2Morphs[0]!.morphTargetInfluences![0]).toBeGreaterThan(0.1);
+      expect(c2Morphs[1]!.morphTargetInfluences![0]).toBeCloseTo(c2Morphs[0]!.morphTargetInfluences![0]!, 5);
+      expect(c2Morphs[1]!.morphTargetInfluences![1]).toBeCloseTo(c2Morphs[0]!.morphTargetInfluences![1]!, 5);
+      expect(c2Morphs[1]!.morphTargetInfluences![2]).toBeCloseTo(c2Morphs[0]!.morphTargetInfluences![2]!, 5);
+      expect(c2Morphs[1]!.morphTargetInfluences![3]).toBeCloseTo(c2Morphs[0]!.morphTargetInfluences![3]!, 5);
+
+      // Opening dossier sheet triggers contextual Gesture_Usher
+      c2.setSheetOpen(true);
+      c2.animateTick(0.016);
+      expect(c2.getCompanionActiveClip()).toBe('Gesture_Usher');
+      expect(c2.getCompanionActionState()).toBe('usher');
+      c2.setSheetOpen(false);
+      c2.animateTick(0.016);
+      expect(c2.getCompanionActiveClip()).toBe('Idle_Breathing');
+
+      c2.dispose();
+    });
+
+    it('clamps portrait and landscape hotspots BEFORE repulsion so sibling pins never re-collapse vertically', () => {
+      const controller = new SceneController(container);
+      controller.getEngine().resize(390, 844);
+      controller.getCameraRig().resize(390, 844);
+
+      for (let actIdx = 0; actIdx < 6; actIdx++) {
+        controller.updateScroll(actIdx * 0.2);
+        controller.animateTick(0.016);
+        const pins = controller.getProjectedHotspots(actIdx);
+        expect(pins.length).toBeGreaterThanOrEqual(3);
+        for (let i = 0; i < pins.length; i++) {
+          const p = pins[i]!;
+          expect(p.yPercent).toBeLessThanOrEqual(54);
+          expect(p.yPercent).toBeGreaterThanOrEqual(18);
+          for (let j = i + 1; j < pins.length; j++) {
+            const q = pins[j]!;
+            expect(Math.hypot(p.xPercent - q.xPercent, p.yPercent - q.yPercent)).toBeGreaterThanOrEqual(8.5);
+          }
+        }
+      }
+
+      controller.dispose();
+    });
+
+    it('debounces synchronous tome_inspect and pulse_summit dual-dispatch (including SpatialStageControlDock click) while keeping preserveVolume immediate', () => {
+      const controller = new SceneController(container);
+      controller.updateScroll(0.20);
+      controller.animateTick(0.016);
+
+      const act2 = (controller as unknown as { act2: { getSelectedVolumeId(): string } }).act2;
+      const sound = controller.getSoundEngine();
+      const humSpy = vi.spyOn(sound, 'playHarmonicHum');
+      const chimeSpy = vi.spyOn(sound, 'playSummitChime');
+
+      expect(act2.getSelectedVolumeId()).toBe('vol-3');
+
+      // 1. Clicking SpatialStageControlDock trigger-3d-gesture-btn fires both direct triggerSceneAction and window portfolio:scene_action
+      const { unmount } = render(
+        createElement(SpatialStageControlDock, { activeSection: 'timeline', controller })
+      );
+      fireEvent.click(screen.getByTestId('trigger-3d-gesture-btn'));
+      expect(act2.getSelectedVolumeId()).toBe('vol-4');
+      expect(humSpy).toHaveBeenCalledTimes(1);
+      unmount();
+
+      // 2. Advancing >= 0.1s allows next synchronous dual-dispatch to advance by exactly 1 volume
+      controller.animateTick(0.1);
+      controller.triggerSceneAction('tome_inspect', { section: 'timeline' });
+      window.dispatchEvent(
+        new CustomEvent('portfolio:scene_action', { detail: { action: 'tome_inspect', section: 'timeline' } })
+      );
+      expect(act2.getSelectedVolumeId()).toBe('vol-1');
+      expect(humSpy).toHaveBeenCalledTimes(2);
+
+      // 3. Explicit selectSubTarget ({ preserveVolume: true }) works immediately without cycle or debounce block
+      controller.selectSubTarget(1, 'vol-2', { emitCallback: false });
+      expect(act2.getSelectedVolumeId()).toBe('vol-2');
+      expect(humSpy).toHaveBeenCalledTimes(3);
+
+      // 4. Synchronous pulse_summit dual-dispatch triggers playSummitChime only once
+      controller.updateScroll(0.60);
+      controller.animateTick(0.016);
+      controller.triggerSceneAction('pulse_summit', { section: 'summit' });
+      window.dispatchEvent(
+        new CustomEvent('portfolio:scene_action', { detail: { action: 'pulse_summit', section: 'summit' } })
+      );
+      expect(chimeSpy).toHaveBeenCalledTimes(1);
+
+      controller.dispose();
+    });
+
+    it('guards updateScroll against NaN/Infinity without poisoning scrollProgress or scrollVelocity', () => {
+      const controller = new SceneController(container);
+      controller.updateScroll(0.10);
+      expect(controller.getScrollProgress()).toBeCloseTo(0.10, 5);
+      expect(Number.isFinite(controller.getScrollVelocity())).toBe(true);
+
+      controller.updateScroll(Number.NaN);
+      controller.updateScroll(Number.POSITIVE_INFINITY);
+      expect(controller.getScrollProgress()).toBeCloseTo(0.10, 5);
+      expect(Number.isFinite(controller.getScrollVelocity())).toBe(true);
+
+      controller.updateScroll(0.20);
+      controller.animateTick(0.016);
+      expect(controller.getScrollProgress()).toBeCloseTo(0.20, 5);
+      expect(Number.isFinite(controller.getScrollVelocity())).toBe(true);
+
+      controller.dispose();
+    });
+
+    it('separates 6 bottom-edge clustered hotspots on 375x812 portrait via multi-ring and safe-zone grid fallback', () => {
+      const controller = new SceneController(container);
+      controller.getEngine().resize(375, 812);
+      controller.getCameraRig().resize(375, 812);
+      controller.updateScroll(1.0);
+      controller.animateTick(0.016);
+
+      const cam = controller.getCamera();
+      cam.updateMatrixWorld();
+      const act6Targets = SceneController.DIORAMA_SUB_TARGETS.filter((t) => t.actIndex === 5);
+      expect(act6Targets.length).toBe(6);
+      const savedAnchors = act6Targets.map((t) => t.worldAnchor.clone());
+
+      try {
+        act6Targets.forEach((t, idx) => {
+          const ndcX = (16 / 100) * 2 - 1 + idx * 0.002;
+          const ndcY = 1 - ((80 + idx * 0.2) / 100) * 2;
+          t.worldAnchor.set(ndcX, ndcY, 0.5).unproject(cam);
+        });
+
+        const pins = controller.getProjectedHotspots(5);
+        expect(pins).toHaveLength(6);
+        for (let i = 0; i < pins.length; i++) {
+          const p = pins[i]!;
+          expect(p.xPercent).toBeGreaterThanOrEqual(16);
+          expect(p.xPercent).toBeLessThanOrEqual(82);
+          expect(p.yPercent).toBeGreaterThanOrEqual(18);
+          expect(p.yPercent).toBeLessThanOrEqual(54);
+          for (let j = i + 1; j < pins.length; j++) {
+            const q = pins[j]!;
+            expect(Math.hypot(p.xPercent - q.xPercent, p.yPercent - q.yPercent)).toBeGreaterThanOrEqual(8.5);
+          }
+        }
+      } finally {
+        act6Targets.forEach((t, idx) => {
+          t.worldAnchor.copy(savedAnchors[idx]!);
+        });
+      }
+
+      controller.dispose();
+    });
+
+    it('toggles Act 5 Frontier strata explosion via triggerSceneAction("deploy_reactor")', () => {
+      const controller = new SceneController(container);
+      controller.updateScroll(0.80);
+      controller.animateTick(0.016);
+      expect(controller.isFrontierStrataExplodedState()).toBe(false);
+
+      controller.triggerSceneAction('deploy_reactor');
+      expect(controller.isFrontierStrataExplodedState()).toBe(true);
+
+      controller.animateTick(0.1);
+      controller.triggerSceneAction('deploy_reactor');
+      expect(controller.isFrontierStrataExplodedState()).toBe(false);
 
       controller.dispose();
     });

@@ -5,6 +5,7 @@ import {
   resolveAssetUrl,
 } from '../core/gltfLoader';
 import { assetUrl } from '../../utils/assetUrl';
+import type { InteractiveAct } from './ActBase';
 
 export interface Act3CrucibleOptions {
   scene: THREE.Scene;
@@ -19,7 +20,7 @@ export interface Act3CrucibleOptions {
  * - CrucibleOrbitBadges with DEF-01 safe clearance radius (0.72m)
  * - Badge Surge action dynamics
  */
-export class Act3Crucible {
+export class Act3Crucible implements InteractiveAct {
   private crucibleGroup: THREE.Group;
   private orbitBadgesGroup: THREE.Group;
   private badges: THREE.Mesh[] = [];
@@ -39,6 +40,7 @@ export class Act3Crucible {
   private lecternHoloGroup: THREE.Group;
   private badgeHalos: THREE.Mesh[] = [];
   private badgeOrbMats: THREE.MeshStandardMaterial[] = [];
+  private badgeFrameMats: THREE.MeshStandardMaterial[] = [];
   private tensorCoreGroup: THREE.Group;
   private tensorCage: THREE.Mesh;
   private tensorRings: THREE.Mesh[] = [];
@@ -47,6 +49,9 @@ export class Act3Crucible {
   private screenCanvas: HTMLCanvasElement | null = null;
   private screenTexture: THREE.CanvasTexture | null = null;
   private glbRingMats: THREE.MeshStandardMaterial[] = [];
+  private glbLecternMats: THREE.MeshStandardMaterial[] = [];
+  private clonedGlbMats: THREE.Material[] = [];
+  private hoveredPropId: string | null = null;
   private studioEnvMap: THREE.Texture | null = null;
   private hasRequestedLoad: boolean = false;
   private isGlbLoaded: boolean = false;
@@ -192,7 +197,10 @@ export class Act3Crucible {
       const subId = categorySubTargets[b] ?? 'cloud-ai';
       const catHex = categoryColors[subId] ?? 0x00f2fe;
 
-      const badge = new THREE.Mesh(badgeGeo, badgeMat);
+      const bFrameMat = badgeMat.clone();
+      this.badgeFrameMats.push(bFrameMat);
+      options.materialsList.push(bFrameMat);
+      const badge = new THREE.Mesh(badgeGeo, bFrameMat);
       badge.name = `OrbitBadge_${b}`;
       badge.userData = {
         type: 'subTargetProp',
@@ -467,25 +475,35 @@ export class Act3Crucible {
             if (child.name === 'SM_GDSC_Lectern' || child.name === 'SM_Hologram_Projector_Ring') {
               const subTargetId = child.name === 'SM_GDSC_Lectern' ? 'product-ba' : 'cloud-ai';
               const tag = { type: 'subTargetProp', actIndex: 2, subTargetId };
+              const targetBucket =
+                child.name === 'SM_GDSC_Lectern' ? this.glbLecternMats : this.glbRingMats;
+              const clonedForNode = new Map<THREE.Material, THREE.Material>();
               child.traverse((sub) => {
                 sub.userData = { ...tag };
-              });
-            }
-            if (child.name === 'SM_Hologram_Projector_Ring') {
-              child.traverse((sub) => {
                 if (!(sub as THREE.Mesh).isMesh) return;
                 const mesh = sub as THREE.Mesh;
                 const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-                for (const m of mats) {
+                const nextMats = mats.map((m) => {
                   if (
-                    m &&
-                    /Smoked_Bronze_Glass|Stage_Gold/i.test(m.name || '') &&
-                    (m as THREE.MeshStandardMaterial).isMeshStandardMaterial &&
-                    !this.glbRingMats.includes(m as THREE.MeshStandardMaterial)
+                    !m ||
+                    !/Smoked_Bronze_Glass|Stage_Gold/i.test(m.name || '') ||
+                    !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial
                   ) {
-                    this.glbRingMats.push(m as THREE.MeshStandardMaterial);
+                    return m;
                   }
-                }
+                  const cached = clonedForNode.get(m);
+                  if (cached) return cached;
+                  const cloned = (m as THREE.MeshStandardMaterial).clone();
+                  clonedForNode.set(m, cloned);
+                  this.clonedGlbMats.push(cloned);
+                  if (!targetBucket.includes(cloned)) {
+                    targetBucket.push(cloned);
+                  }
+                  return cloned;
+                });
+                mesh.material = Array.isArray(mesh.material)
+                  ? nextMats
+                  : (nextMats[0] ?? mesh.material);
               });
             }
           });
@@ -508,6 +526,11 @@ export class Act3Crucible {
   public getOrbitBadgesGroup(): THREE.Group { return this.orbitBadgesGroup; }
   public getBadgeSurgeUntil(): number { return this.badgeSurgeUntil; }
   public getSelectedCategoryId(): string { return this.selectedCategoryId; }
+
+  public setHoveredProp(subTargetId: string | null): void {
+    if (this.hoveredPropId === subTargetId) return;
+    this.hoveredPropId = subTargetId;
+  }
 
   public selectCategory(categoryId: string): void {
     this.selectedCategoryId = categoryId;
@@ -576,15 +599,59 @@ export class Act3Crucible {
     const isSurging = Date.now() < this.badgeSurgeUntil;
     const speedMult = isSurging ? 3.5 : 1.0;
     const orbitRadius = 0.72; // DEF-01: Exactly 0.72m safe clearance
+    const isHoverCloud = this.hoveredPropId === 'cloud-ai';
+    const isHoverBa = this.hoveredPropId === 'product-ba';
+    const isHoverWins = this.hoveredPropId === 'global-wins';
+
+    const targetTensorScale = isHoverWins ? 1.08 : 1.0;
+    const targetLecternScale = isHoverBa ? 1.06 : 1.0;
+    const targetTensorCoreEmissive = isSurging ? 1.55 : isHoverWins ? 1.33 : 0.78;
+    const targetTensorCageEmissive = isSurging ? 1.25 : isHoverWins ? 1.2 : 0.65;
+    const targetRingEmissive = isSurging ? 1.35 : isHoverCloud ? 0.90 : 0.45;
+    const targetLecternEmissive = isHoverBa ? 0.85 : 0.35;
+
+    if (isReducedMotion) {
+      this.tensorCoreGroup.scale.setScalar(targetTensorScale);
+      this.lecternHoloGroup.scale.setScalar(targetLecternScale);
+      this.tensorCoreMat.emissiveIntensity = targetTensorCoreEmissive;
+      this.tensorCageMat.emissiveIntensity = targetTensorCageEmissive;
+      for (const gMat of this.glbRingMats) {
+        gMat.emissiveIntensity = targetRingEmissive;
+      }
+      for (const lMat of this.glbLecternMats) {
+        lMat.emissiveIntensity = targetLecternEmissive;
+      }
+      for (let b = 0; b < this.badges.length; b++) {
+        const badge = this.badges[b];
+        if (!badge) continue;
+        const bSub = String(badge.userData.subTargetId ?? '');
+        const bHover = this.hoveredPropId !== null && bSub === this.hoveredPropId;
+        const baseScale = isSurging ? 0.84 : 0.62;
+        badge.scale.setScalar(bHover ? baseScale * 1.12 : baseScale);
+        const orbMat = this.badgeOrbMats[b];
+        if (orbMat) {
+          orbMat.emissiveIntensity = (isSurging ? 1.35 : 0.65) + (bHover ? 0.55 : 0);
+        }
+        const fMat = this.badgeFrameMats[b];
+        if (fMat) {
+          fMat.emissiveIntensity = (isSurging ? 1.45 : 0.42) + (bHover ? 0.45 : 0);
+        }
+      }
+      return;
+    }
 
     if (!isReducedMotion) {
       const targetScale = isSurging ? 0.84 : 0.62;
       const targetEmissive = isSurging ? 1.45 : 0.42;
       const targetGroupY = isSurging ? 0.44 : 0.24;
-      const targetRingEmissive = isSurging ? 1.35 : 0.45;
-      const targetBeamOpacity = isSurging ? 0.22 : 0.06;
-      const targetRingOpacity = isSurging ? 1.0 : 0.85;
-      const targetSurgeColOpacity = isSurging ? 0.11 : 0.02;
+      const targetBeamOpacity = isSurging ? 0.22 : isHoverCloud ? 0.14 : 0.06;
+      const targetRingOpacity = isSurging ? 1.0 : isHoverCloud ? 0.96 : 0.85;
+      const targetSurgeColOpacity = isSurging ? 0.11 : isHoverCloud ? 0.06 : 0.02;
+
+      const nextTensorScale = THREE.MathUtils.damp(this.tensorCoreGroup.scale.x, targetTensorScale, 10.0, clampedDelta);
+      this.tensorCoreGroup.scale.setScalar(nextTensorScale);
+      const nextLecternScale = THREE.MathUtils.damp(this.lecternHoloGroup.scale.x, targetLecternScale, 10.0, clampedDelta);
+      this.lecternHoloGroup.scale.setScalar(nextLecternScale);
 
       this.tensorCoreGroup.rotation.y += clampedDelta * 0.65 * speedMult;
       this.tensorCoreGroup.position.y = 0.52 + Math.sin(Date.now() * 0.002) * 0.025;
@@ -594,27 +661,29 @@ export class Act3Crucible {
       });
       this.tensorCoreMat.emissiveIntensity = THREE.MathUtils.damp(
         this.tensorCoreMat.emissiveIntensity,
-        isSurging ? 1.55 : 0.78,
+        targetTensorCoreEmissive,
         6.0,
         clampedDelta
       );
       this.tensorCageMat.emissiveIntensity = THREE.MathUtils.damp(
         this.tensorCageMat.emissiveIntensity,
-        isSurging ? 1.25 : 0.65,
+        targetTensorCageEmissive,
         6.0,
         clampedDelta
       );
       this.badgeHalos.forEach((h, hIdx) => {
         h.rotation.z += clampedDelta * (1.2 + hIdx * 0.15) * (hIdx % 2 === 0 ? 1 : -1) * speedMult;
       });
-      for (const m of this.badgeOrbMats) {
+      this.badgeOrbMats.forEach((m, bIdx) => {
+        const bSub = String(this.badges[bIdx]?.userData.subTargetId ?? '');
+        const bHover = this.hoveredPropId !== null && bSub === this.hoveredPropId;
         m.emissiveIntensity = THREE.MathUtils.damp(
           m.emissiveIntensity,
-          isSurging ? 1.35 : 0.65,
+          (isSurging ? 1.35 : 0.65) + (bHover ? 0.55 : 0),
           6.0,
           clampedDelta
         );
-      }
+      });
       this.lecternHoloGroup.position.y = -0.20 + Math.sin(Date.now() * 0.0022) * 0.014;
 
       if (this.surgeColumnMat) {
@@ -626,7 +695,7 @@ export class Act3Crucible {
         );
       }
       this.surgeRingMats.forEach((mat, idx) => {
-        const targetSROpacity = isSurging ? (idx === 0 ? 0.52 : 0.44) : 0.05;
+        const targetSROpacity = isSurging ? (idx === 0 ? 0.52 : 0.44) : isHoverCloud && idx === 0 ? 0.24 : 0.05;
         mat.opacity = THREE.MathUtils.damp(mat.opacity, targetSROpacity, 6.0, clampedDelta);
       });
       this.surgeRingMeshes.forEach((mesh, idx) => {
@@ -655,6 +724,14 @@ export class Act3Crucible {
           clampedDelta
         );
       }
+      for (const lMat of this.glbLecternMats) {
+        lMat.emissiveIntensity = THREE.MathUtils.damp(
+          lMat.emissiveIntensity,
+          targetLecternEmissive,
+          8.0,
+          clampedDelta
+        );
+      }
 
       this.orbitBadgesGroup.position.y = THREE.MathUtils.damp(
         this.orbitBadgesGroup.position.y,
@@ -668,16 +745,21 @@ export class Act3Crucible {
         const badge = this.badges[b];
         if (!badge) continue;
 
+        const bSub = String(badge.userData.subTargetId ?? '');
+        const bHover = this.hoveredPropId !== null && bSub === this.hoveredPropId;
+        const desiredBadgeScale = bHover ? targetScale * 1.12 : targetScale;
+        const desiredBadgeEmissive = targetEmissive + (bHover ? 0.45 : 0);
+
         badge.position.x = Math.cos(curAngle) * orbitRadius;
         badge.position.z = Math.sin(curAngle) * orbitRadius;
         badge.position.y = Math.sin(curAngle * 2.0) * 0.08;
         badge.rotation.set(Math.PI / 2, 0, Math.sin(curAngle) * 0.15);
-        const nextScale = THREE.MathUtils.damp(badge.scale.x, targetScale, 8.0, clampedDelta);
+        const nextScale = THREE.MathUtils.damp(badge.scale.x, desiredBadgeScale, 8.0, clampedDelta);
         badge.scale.set(nextScale, nextScale, nextScale);
         const bMat = badge.material as THREE.MeshStandardMaterial;
         bMat.emissiveIntensity = THREE.MathUtils.damp(
           bMat.emissiveIntensity,
-          targetEmissive,
+          desiredBadgeEmissive,
           8.0,
           clampedDelta
         );
@@ -690,6 +772,12 @@ export class Act3Crucible {
     for (const geo of this.disposableGeos) {
       geo.dispose();
     }
+    for (const mat of this.clonedGlbMats) {
+      mat.dispose();
+    }
+    this.clonedGlbMats = [];
+    this.glbRingMats = [];
+    this.glbLecternMats = [];
     this.disposableGeos = [];
     if (this.screenTexture) {
       this.screenTexture.dispose();

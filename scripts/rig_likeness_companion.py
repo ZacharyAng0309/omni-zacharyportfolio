@@ -3041,35 +3041,38 @@ def key_pose(arm_obj: bpy.types.Object, frame: int, world_rots_deg: dict[str, tu
 
 
 def author_animations(arm_obj: bpy.types.Object, bind_drop_deg: float) -> None:
-    rest_drop = max(24.0, 74.0 - bind_drop_deg)
+    rest_drop = max(25.0, 75.6 - bind_drop_deg)
+
+    def idle_base_rots(br: float = 0.0, sw: float = 0.0) -> dict[str, tuple[float, float, float]]:
+        return {
+            "Hips": (-0.4, 1.5, 2.0 + sw * 1.0),
+            "Spine": (-0.8 + br * 0.6, -0.6, -0.6 + sw * 0.8),
+            "Spine1": (-1.2 + br * 0.8, -0.8, -0.8 - sw * 0.6),
+            "Neck": (-0.6 - br * 0.3, 0.0, -sw * 0.4),
+            "Head": (-1.5 - br * 0.4, 0.2 + sw * 0.4, 0.5),
+            "LeftShoulder": (0.5 - br * 0.3, -7.5, -2.5),
+            "LeftArm": (-5.5, rest_drop - 0.45 - br * 0.10, 1.5),
+            "LeftForeArm": (-16.5, rest_drop - 0.50 - br * 0.10, -5.0),
+            "LeftHand": (-6.0, rest_drop + 3.0, -14.0),
+            "RightShoulder": (0.5 - br * 0.3, 3.2 - br * 0.25, 1.0),
+            "RightArm": (-8.5, -(rest_drop - 0.08), -1.5),
+            "RightForeArm": (-19.0, -(rest_drop - 3.80), 7.5),
+            "RightHand": (-6.0, -(rest_drop + 4.2), 16.0),
+            "LeftUpLeg": (-8.5, 1.2, 2.5),
+            "LeftLeg": (9.5, 0.0, 0.0),
+            "LeftFoot": (-2.5, 0.0, 5.0),
+            "RightUpLeg": (-3.2, -0.8, -1.5),
+            "RightLeg": (1.5, 0.0, 0.0),
+            "RightFoot": (-1.2, 0.0, -2.5),
+        }
 
     def anim_idle(arm: bpy.types.Object, f_end: int) -> None:
         for f in (1, 19, 37, 55, 73):
             ph = 2.0 * math.pi * ((f - 1) / (f_end - 1))
             br = math.sin(ph)
             sw = math.sin(ph * 0.5)
-            rots = {
-                "Hips": (0.0, 0.0, sw * 1.8),
-                "Spine": (br * 1.4, 0.0, sw * 1.2),
-                "Spine1": (br * 1.8, 0.0, -sw * 0.8),
-                "Neck": (-br * 0.6, 0.0, -sw * 0.6),
-                "Head": (1.8 - br * 0.8, -1.6 + sw * 0.9, 1.2),
-                "LeftShoulder": (-br * 0.5, 4.0, 0.0),
-                "LeftArm": (-2.0, rest_drop + br * 1.0, 1.5),
-                "LeftForeArm": (-12.0, rest_drop - 6.0, 3.0),
-                "LeftHand": (-9.0, rest_drop - 10.0, 4.0),
-                "RightShoulder": (-br * 0.5, -4.0, 0.0),
-                "RightArm": (-2.0, -(rest_drop + br * 1.0), -1.5),
-                "RightForeArm": (-12.0, -(rest_drop - 6.0), -3.0),
-                "RightHand": (-9.0, -(rest_drop - 10.0), -4.0),
-                "LeftUpLeg": (-1.0, 1.0, 0.0),
-                "LeftLeg": (2.0, 0.0, 0.0),
-                "LeftFoot": (0.0, 0.0, 2.0),
-                "RightUpLeg": (1.0, -0.5, 0.0),
-                "RightLeg": (2.0, 0.0, 0.0),
-                "RightFoot": (0.0, 0.0, -2.0),
-            }
-            key_pose(arm, f, rots, hips_world_offset=(0.002, 0.0, br * 0.003))
+            rots = idle_base_rots(br=br, sw=sw)
+            key_pose(arm, f, rots, hips_world_offset=(0.0, 0.0, 0.001 + br * 0.002))
 
     create_slotted_nla_action(arm_obj, "Idle_Breathing", 73, anim_idle)
 
@@ -3091,22 +3094,22 @@ def author_animations(arm_obj: bpy.types.Object, bind_drop_deg: float) -> None:
 
             l_arm_x = s * 17.0 - 2.0
             r_arm_x = -s * 17.0 - 2.0
-            walk_drop = max(12.0, rest_drop - 2.0)
+            walk_drop = max(12.0, rest_drop - 3.8)
 
             rots = {
                 "Hips": (-2.0, c * 1.6, -s * 4.2),
                 "Spine": (-2.0, -c * 1.0, -s * 1.8),
                 "Spine1": (-2.5, -c * 1.2, s * 4.0),
                 "Neck": (0.0, 0.0, s * 1.4),
-                "Head": (2.0, 0.0, s * 1.4),
-                "LeftShoulder": (0.0, 3.0, s * 2.0),
-                "LeftArm": (l_arm_x, walk_drop, 0.0),
-                "LeftForeArm": (l_arm_x - 18.0 - max(0.0, -s) * 8.0, walk_drop - 5.0, 3.0),
-                "LeftHand": (l_arm_x - 16.0, walk_drop - 9.0, 4.0),
-                "RightShoulder": (0.0, -3.0, s * 2.0),
-                "RightArm": (r_arm_x, -walk_drop, 0.0),
-                "RightForeArm": (r_arm_x - 18.0 - max(0.0, s) * 8.0, -(walk_drop - 5.0), -3.0),
-                "RightHand": (r_arm_x - 16.0, -(walk_drop - 9.0), -4.0),
+                "Head": (-0.5, 0.0, s * 1.4),
+                "LeftShoulder": (0.0, 0.5, s * 2.0),
+                "LeftArm": (l_arm_x, walk_drop, 1.0),
+                "LeftForeArm": (l_arm_x - 18.0 - max(0.0, -s) * 8.0, walk_drop - 4.0, -4.0),
+                "LeftHand": (l_arm_x - 14.0, walk_drop + 1.0, -12.0),
+                "RightShoulder": (0.0, 2.0, s * 2.0),
+                "RightArm": (r_arm_x, -walk_drop, -1.0),
+                "RightForeArm": (r_arm_x - 18.0 - max(0.0, s) * 8.0, -(walk_drop - 4.0), 5.0),
+                "RightHand": (r_arm_x - 14.0, -(walk_drop + 1.0), 12.0),
                 "LeftUpLeg": (l_thigh_x, 0.0, -s * 2.0),
                 "LeftLeg": (l_shin_x, 0.0, 0.0),
                 "LeftFoot": (l_foot_x, 0.0, 0.0),
@@ -3123,28 +3126,19 @@ def author_animations(arm_obj: bpy.types.Object, bind_drop_deg: float) -> None:
         for f in (1, 13, 25, 37, 49):
             ph = 2.0 * math.pi * ((f - 1) / (f_end - 1))
             hold = 0.72 + 0.28 * (0.5 - 0.5 * math.cos(ph))
-            rots = {
-                "Hips": (0.0, 0.0, -4.0 * hold),
-                "Spine": (1.0, 0.0, -6.0 * hold),
-                "Spine1": (2.0, 0.0, -9.0 * hold),
-                "Neck": (0.0, 0.0, -4.0 * hold),
-                "Head": (2.2, -1.5 * hold, -2.5 * hold),
-                "LeftShoulder": (0.0, 4.0, 0.0),
-                "LeftArm": (-3.0, rest_drop, 2.0),
-                "LeftForeArm": (-14.0, rest_drop - 6.0, 3.0),
-                "LeftHand": (-12.0, rest_drop - 10.0, 4.0),
-                "RightShoulder": (0.0, 3.0 * hold, -3.0 * hold),
-                "RightArm": (-36.0 * hold, 6.0 * hold - rest_drop * (1.0 - hold), -10.0 * hold),
-                "RightForeArm": (-74.0 * hold, 4.0 * hold - (rest_drop - 6.0) * (1.0 - hold), -8.0 * hold),
-                "RightHand": (-68.0 * hold, 4.0 * hold, 20.0 * hold),
-                "LeftUpLeg": (-1.0, 1.0, 0.0),
-                "LeftLeg": (2.0, 0.0, 0.0),
-                "LeftFoot": (0.0, 0.0, 2.0),
-                "RightUpLeg": (1.0, -0.5, 0.0),
-                "RightLeg": (2.0, 0.0, 0.0),
-                "RightFoot": (0.0, 0.0, -3.0),
-            }
-            key_pose(arm, f, rots, hips_world_offset=(0.0, 0.0, 0.002 * hold))
+            rots = idle_base_rots()
+            rots.update({
+                "Hips": (-0.4, 1.5 * (1.0 - 0.5 * hold), 2.0 - 6.0 * hold),
+                "Spine": (-0.8 + 1.2 * hold, -0.6 * (1.0 - 0.5 * hold), -0.6 - 5.4 * hold),
+                "Spine1": (-1.2 + 2.0 * hold, -0.8 * (1.0 - 0.5 * hold), -0.8 - 8.2 * hold),
+                "Neck": (-0.6, 0.0, -4.0 * hold),
+                "Head": (-1.2, 0.2 - 1.2 * hold, 0.5 - 3.0 * hold),
+                "RightShoulder": (0.5 - 0.5 * hold, 3.2 - 0.2 * hold, 1.0 - 4.0 * hold),
+                "RightArm": (-8.5 - 29.0 * hold, 6.0 * hold - (rest_drop - 0.08) * (1.0 - hold), -1.5 - 8.5 * hold),
+                "RightForeArm": (-19.0 - 58.0 * hold, 4.0 * hold - (rest_drop - 3.80) * (1.0 - hold), 7.5 - 15.5 * hold),
+                "RightHand": (-6.0 - 63.0 * hold, 4.0 * hold - (rest_drop + 4.2) * (1.0 - hold), 16.0 + 4.0 * hold),
+            })
+            key_pose(arm, f, rots, hips_world_offset=(0.0, 0.0, 0.001 + 0.001 * hold))
 
     create_slotted_nla_action(arm_obj, "Gesture_Present", 49, anim_present)
 
@@ -3153,30 +3147,102 @@ def author_animations(arm_obj: bpy.types.Object, bind_drop_deg: float) -> None:
             ph = 2.0 * math.pi * ((f - 1) / (f_end - 1))
             lift = 0.5 - 0.5 * math.cos(ph)
             wave = math.sin(ph * 2.0) * 7.0 * lift
-            rots = {
-                "Hips": (0.0, 0.0, 3.0 * lift),
-                "Spine": (1.0, 0.0, 4.0 * lift),
-                "Spine1": (2.0, 0.0, 5.0 * lift),
-                "Neck": (-1.0, 0.0, 2.0 * lift),
-                "Head": (-4.0 * lift + 1.8, -1.6 + 2.5 * lift, 0.8),
-                "LeftShoulder": (0.0, -3.0 * lift + 4.0 * (1.0 - lift), 0.0),
-                "LeftArm": (-40.0 * lift - 3.0, -6.0 * lift + rest_drop * (1.0 - lift), 10.0 * lift),
-                "LeftForeArm": (-94.0 * lift - 12.0 * (1.0 - lift), 8.0 + wave, 12.0 * lift),
-                "LeftHand": (-96.0 * lift - 10.0 * (1.0 - lift), 6.0 + wave * 1.2, -16.0 * lift),
-                "RightShoulder": (0.0, -4.0, 0.0),
-                "RightArm": (-3.0, -rest_drop, -2.0),
-                "RightForeArm": (-12.0, -(rest_drop - 6.0), -3.0),
-                "RightHand": (-10.0, -(rest_drop - 10.0), -4.0),
-                "LeftUpLeg": (0.0, 1.0, 0.0),
-                "LeftLeg": (1.5, 0.0, 0.0),
-                "LeftFoot": (0.0, 0.0, 2.0),
-                "RightUpLeg": (0.0, -1.0, 0.0),
-                "RightLeg": (1.5, 0.0, 0.0),
-                "RightFoot": (0.0, 0.0, -2.0),
-            }
-            key_pose(arm, f, rots)
+            rots = idle_base_rots()
+            rots.update({
+                "Hips": (-0.4, 1.5, 2.0 + 3.0 * lift),
+                "Spine": (-0.8 + 0.8 * lift, -0.6, -0.6 + 4.0 * lift),
+                "Spine1": (-1.2 + 1.2 * lift, -0.8, -0.8 + 5.0 * lift),
+                "Neck": (-0.6 - 0.8 * lift, 0.0, 2.0 * lift),
+                "Head": (-1.5 - 3.0 * lift, 0.2 + 1.8 * lift, 0.5 + 1.0 * lift),
+                "LeftShoulder": (0.5 - 0.5 * lift, -7.5 + 3.5 * lift, -2.5 + 2.5 * lift),
+                "LeftArm": (-5.5 - 38.0 * lift, (rest_drop - 0.45) * (1.0 - lift) - 6.0 * lift, 1.5 + 8.5 * lift),
+                "LeftForeArm": (-16.5 - 89.5 * lift, (rest_drop - 0.50) * (1.0 - lift) + (8.0 + wave) * lift, -5.0 + 17.0 * lift),
+                "LeftHand": (-6.0 - 95.0 * lift, (rest_drop + 3.0) * (1.0 - lift) + (6.0 + wave * 1.2) * lift, -14.0 - 2.0 * lift),
+            })
+            key_pose(arm, f, rots, hips_world_offset=(0.0, 0.0, 0.001))
 
     create_slotted_nla_action(arm_obj, "Turn_Greet", 49, anim_greet)
+
+    def anim_intro_welcome(arm: bpy.types.Object, f_end: int) -> None:
+        for f in (1, 15, 29, 37, 45, 59, 73):
+            ph = 2.0 * math.pi * ((f - 1) / (f_end - 1))
+            env = 0.5 - 0.5 * math.cos(ph)
+            nod = math.sin(ph * 2.0) * 1.6 * env
+            rots = idle_base_rots()
+            rots.update({
+                "Hips": (-0.4, 1.5 * (1.0 - 0.3 * env), 2.0 - 3.5 * env),
+                "Spine": (-0.8 - 0.6 * env, -0.6 * (1.0 - 0.4 * env), -0.6 - 2.5 * env),
+                "Spine1": (-1.2 - 0.9 * env, -0.8 * (1.0 - 0.4 * env), -0.8 - 3.2 * env),
+                "Neck": (-0.6 - 0.4 * env, 0.0, -1.2 * env),
+                "Head": (-1.5 + nod - 0.6 * env, 0.2 * (1.0 - env), 0.5 - 1.5 * env),
+                "LeftShoulder": (0.5, -7.5 + 1.5 * env, -2.5 + 1.5 * env),
+                "LeftArm": (-5.5 - 8.5 * env, (rest_drop - 0.45) - 1.5 * env, 1.5 + 3.0 * env),
+                "LeftForeArm": (-16.5 - 28.5 * env, (rest_drop - 0.50) - 7.5 * env, -5.0 + 10.0 * env),
+                "LeftHand": (-6.0 - 27.0 * env, (rest_drop + 3.0) - 9.5 * env, -14.0),
+                "RightShoulder": (0.5 - 0.5 * env, 3.2 - 0.2 * env, 1.0 - 3.0 * env),
+                "RightArm": (-8.5 - 20.5 * env, -((rest_drop - 0.08) - 7.0 * env), -1.5 - 5.5 * env),
+                "RightForeArm": (-19.0 - 54.0 * env, -(rest_drop - 3.80) + 32.5 * env, 7.5 - 15.5 * env),
+                "RightHand": (-6.0 - 53.0 * env, -(rest_drop + 4.2) + 33.5 * env, 16.0 + 8.0 * env),
+            })
+            key_pose(arm, f, rots, hips_world_offset=(-0.001 * env, 0.0, 0.001 + 0.002 * env))
+
+    create_slotted_nla_action(arm_obj, "Intro_Welcome", 73, anim_intro_welcome)
+
+    def anim_gesture_usher(arm: bpy.types.Object, f_end: int) -> None:
+        for f in (1, 14, 31, 46, 61):
+            ph = 2.0 * math.pi * ((f - 1) / (f_end - 1))
+            env = 0.5 - 0.5 * math.cos(ph)
+            sweep = math.sin(ph) * env
+            rots = idle_base_rots()
+            rots.update({
+                "Hips": (-0.4, 1.5 * (1.0 - 0.4 * env), 2.0 - 6.5 * env),
+                "Spine": (-0.8 - 0.4 * env, -0.6 * (1.0 - 0.4 * env), -0.6 - 5.5 * env),
+                "Spine1": (-1.2 - 0.6 * env, -0.8 * (1.0 - 0.4 * env), -0.8 - 7.5 * env),
+                "Neck": (-0.6 - 0.4 * env, 0.0, -3.5 * env),
+                "Head": (-1.5 - 0.8 * env, 0.2 * (1.0 - env), 0.5 - 5.0 * env + 2.5 * sweep),
+                "LeftShoulder": (0.5, -7.5, -2.5),
+                "LeftArm": (-5.5 - 2.0 * env, rest_drop - 0.45 - 0.5 * env, 1.5 + 0.5 * env),
+                "LeftForeArm": (-16.5 - 5.0 * env, rest_drop - 0.50 - 0.5 * env, -5.0),
+                "LeftHand": (-6.0 - 5.0 * env, rest_drop + 3.0, -14.0),
+                "RightShoulder": (0.5 - 0.5 * env, 3.2 - 0.2 * env, 1.0 - 5.0 * env),
+                "RightArm": (-8.5 - 26.5 * env, -((rest_drop - 0.08) - 21.0 * env), -1.5 - 14.5 * env),
+                "RightForeArm": (-19.0 - 38.0 * env, -(rest_drop - 3.80) + 22.5 * env, 7.5 - 17.5 * env),
+                "RightHand": (-6.0 - 43.0 * env, -(rest_drop + 4.2) + 37.5 * env, 16.0 + 6.0 * env),
+            })
+            key_pose(arm, f, rots, hips_world_offset=(-0.002 * env, 0.0, 0.001 + 0.001 * env))
+
+    create_slotted_nla_action(arm_obj, "Gesture_Usher", 61, anim_gesture_usher)
+
+    def anim_idle_confident_shift(arm: bpy.types.Object, f_end: int) -> None:
+        for f in (1, 25, 49, 73, 97):
+            ph = 2.0 * math.pi * ((f - 1) / (f_end - 1))
+            shw = 0.5 - 0.5 * math.cos(ph)
+            glance = math.sin(ph) * 4.2
+            rots = idle_base_rots()
+            rots.update({
+                "Hips": (-0.4, 1.5 - 3.0 * shw, 2.0 - 4.5 * shw),
+                "Spine": (-0.8 - 0.4 * shw, -0.6 + 1.2 * shw, -0.6 + 2.0 * shw),
+                "Spine1": (-1.2 - 0.5 * shw, -0.8 + 1.6 * shw, -0.8 + 2.4 * shw),
+                "Neck": (-0.6, 0.0, glance * 0.4),
+                "Head": (-1.5 - 0.4 * shw, 0.2 - 0.4 * shw, 0.5 + glance),
+                "LeftShoulder": (0.5 - 0.4 * shw, -7.5 - 0.4 * shw, -2.5 + 1.0 * shw),
+                "LeftArm": (-5.5 - 4.5 * shw, (rest_drop - 0.45) - 1.5 * shw, 1.5 + 1.5 * shw),
+                "LeftForeArm": (-16.5 - 16.5 * shw, (rest_drop - 0.50) - 4.5 * shw, -5.0 + 4.0 * shw),
+                "LeftHand": (-6.0 - 13.0 * shw, (rest_drop + 3.0) - 3.5 * shw, -14.0 + 3.0 * shw),
+                "RightShoulder": (0.5, 3.2 + 0.8 * shw, 1.0),
+                "RightArm": (-8.5, -((rest_drop - 0.08) - 2.8 * shw), -1.5),
+                "RightForeArm": (-19.0, -((rest_drop - 3.80) - 2.5 * shw), 7.5),
+                "RightHand": (-6.0, -(rest_drop + 4.2), 16.0),
+                "LeftUpLeg": (-8.5 + 5.3 * shw, 1.2 - 2.0 * shw, 2.5 - 4.0 * shw),
+                "LeftLeg": (9.5 - 8.0 * shw, 0.0, 0.0),
+                "LeftFoot": (-2.5 + 1.3 * shw, 0.0, 5.0 - 7.5 * shw),
+                "RightUpLeg": (-3.2 - 5.3 * shw, -0.8 + 2.0 * shw, -1.5 + 4.0 * shw),
+                "RightLeg": (1.5 + 8.0 * shw, 0.0, 0.0),
+                "RightFoot": (-1.2 - 1.3 * shw, 0.0, -2.5 + 7.5 * shw),
+            })
+            key_pose(arm, f, rots, hips_world_offset=(0.0, 0.0, 0.001))
+
+    create_slotted_nla_action(arm_obj, "Idle_Confident_Shift", 97, anim_idle_confident_shift)
 
 
 def _glb_image_byte_lengths(glb_path: str) -> list[int]:
@@ -3305,8 +3371,10 @@ def main() -> None:
     size_bytes = 0
     img_sizes: list[int] = []
     _orig_exp_bits = _meshopt_exp.EXP_FILTER_BITS
+    _orig_quat_bits = _meshopt_exp.QUAT_FILTER_BITS
     try:
         _meshopt_exp.EXP_FILTER_BITS = 16
+        _meshopt_exp.QUAT_FILTER_BITS = 14
         for quality in (88, 82, 76, 70, 64):
             bpy.ops.export_scene.gltf(
                 filepath=out_path,
@@ -3328,13 +3396,14 @@ def main() -> None:
             img_sizes = _glb_image_byte_lengths(out_path)
             max_img = max(img_sizes, default=0)
             print(
-                f"Exported {out_path} (webp_q={quality}, meshopt bits=16): {size_bytes} bytes ({size_bytes / 1024:.1f} KB), "
+                f"Exported {out_path} (webp_q={quality}, meshopt bits=16, quat_bits=14): {size_bytes} bytes ({size_bytes / 1024:.1f} KB), "
                 f"images={[round(s / 1024, 1) for s in img_sizes]} KB"
             )
             if size_bytes <= 3 * 1024 * 1024 and max_img <= 100 * 1024:
                 break
     finally:
         _meshopt_exp.EXP_FILTER_BITS = _orig_exp_bits
+        _meshopt_exp.QUAT_FILTER_BITS = _orig_quat_bits
     assert size_bytes <= 3.0 * 1024 * 1024, f"Companion GLB exceeds 3.0 MB limit: {size_bytes}"
     assert max(img_sizes, default=0) <= 100 * 1024, f"Embedded WebP image exceeds 100 KB limit: {img_sizes}"
 

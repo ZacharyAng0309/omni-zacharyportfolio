@@ -61,7 +61,7 @@ interface GltfJson {
   animations?: Array<{
     name?: string;
     channels: Array<unknown>;
-    samplers: Array<unknown>;
+    samplers: Array<{ input: number; output: number; interpolation?: string }>;
   }>;
 }
 
@@ -571,7 +571,7 @@ describe('Shipped Binary GLB Contract Verification', () => {
     }
   });
 
-  it('validates public/models/zachary_companion.glb likeness companion meshes, armature bones, calibrated materials, 4 baked glTF animations, Meshopt, <= 100 KB images, morphs, and 3.0 MB budget', () => {
+  it('validates public/models/zachary_companion.glb likeness companion meshes, armature bones, calibrated materials, 7 baked glTF animations, Meshopt, <= 100 KB images, morphs, and 3.0 MB budget', () => {
     const { byteSize, json } = parseBinaryGlb('zachary_companion.glb');
 
     expect(byteSize).toBeLessThanOrEqual(3.0 * 1024 * 1024);
@@ -596,6 +596,12 @@ describe('Shipped Binary GLB Contract Verification', () => {
     const targetNames = (bodyMesh?.extras as { targetNames?: string[] } | undefined)?.targetNames ?? [];
     for (const morph of ['eyeBlinkLeft', 'eyeBlinkRight', 'mouthSmileLeft', 'mouthSmileRight']) {
       expect(targetNames, `Missing SM_Companion_Body morph "${morph}"`).toContain(morph);
+    }
+    const bodyWeights = (bodyMesh as { weights?: number[] } | undefined)?.weights;
+    if (bodyWeights) {
+      for (const [idx, w] of bodyWeights.entries()) {
+        expect(Math.abs(w), `Non-zero rest morph weight at index ${idx}`).toBeLessThan(1e-5);
+      }
     }
 
     const requiredBones = [
@@ -643,11 +649,24 @@ describe('Shipped Binary GLB Contract Verification', () => {
     expect(lensMat.alphaMode).toBe('BLEND');
     expect(lensMat.pbrMetallicRoughness?.baseColorFactor?.[3] ?? 1).toBeLessThan(0.1);
 
+    const expectedClips: Array<{ name: string; durationSec: number }> = [
+      { name: 'Idle_Breathing', durationSec: 3.0 },
+      { name: 'Walk_Forward', durationSec: 1.0 },
+      { name: 'Gesture_Present', durationSec: 2.0 },
+      { name: 'Turn_Greet', durationSec: 2.0 },
+      { name: 'Intro_Welcome', durationSec: 3.0 },
+      { name: 'Gesture_Usher', durationSec: 2.5 },
+      { name: 'Idle_Confident_Shift', durationSec: 4.0 },
+    ];
     const animMap = new Map((json.animations ?? []).map((a) => [a.name, a]));
-    for (const clipName of ['Idle_Breathing', 'Walk_Forward', 'Gesture_Present', 'Turn_Greet']) {
-      const anim = animMap.get(clipName);
-      expect(anim, `Missing baked glTF animation clip "${clipName}"`).toBeDefined();
-      expect(anim!.channels.length).toBeGreaterThan(0);
+    const accessors = json.accessors ?? [];
+    for (const { name, durationSec } of expectedClips) {
+      const anim = animMap.get(name);
+      expect(anim, `Missing baked glTF animation clip "${name}"`).toBeDefined();
+      expect(anim!.channels.length, `Clip "${name}" missing bone channels`).toBeGreaterThanOrEqual(19);
+      const minT = Math.min(...anim!.samplers.map((s) => accessors[s.input]?.min?.[0] ?? 0));
+      const maxT = Math.max(...anim!.samplers.map((s) => accessors[s.input]?.max?.[0] ?? 0));
+      expect(maxT - minT, `Clip "${name}" duration mismatch`).toBeCloseTo(durationSec, 1);
     }
   });
 });

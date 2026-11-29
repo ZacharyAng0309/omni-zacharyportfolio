@@ -5,6 +5,7 @@ import {
   resolveAssetUrl,
 } from '../core/gltfLoader';
 import { assetUrl } from '../../utils/assetUrl';
+import type { InteractiveAct } from './ActBase';
 
 export interface Act5FrontierOptions {
   scene: THREE.Scene;
@@ -13,6 +14,41 @@ export interface Act5FrontierOptions {
   onModelLoaded?: () => void;
 }
 
+interface FrontierCoreSpec {
+  readonly tierKey: 't1' | 't2' | 't3';
+  readonly monitorIdx: number;
+  readonly waferIdx: number;
+  readonly hex: number;
+}
+
+interface FrontierMonitorEntry {
+  id: string;
+  pivot: THREE.Group;
+  screenMat: THREE.MeshStandardMaterial;
+  bezelMat: THREE.MeshStandardMaterial;
+  standMat: THREE.MeshStandardMaterial;
+}
+
+const FRONTIER_CORE_MAP: Record<string, FrontierCoreSpec> = {
+  'hireti-sweetzerland': { tierKey: 't1', monitorIdx: 0, waferIdx: 2, hex: 0xf43f5e },
+  hireti: { tierKey: 't1', monitorIdx: 0, waferIdx: 2, hex: 0xf43f5e },
+  'privacy-first-ai-work-tracker': { tierKey: 't2', monitorIdx: 1, waferIdx: 1, hex: 0x00f2fe },
+  chronoai: { tierKey: 't2', monitorIdx: 1, waferIdx: 1, hex: 0x00f2fe },
+  'soft-space-super-app': { tierKey: 't3', monitorIdx: 2, waferIdx: 0, hex: 0x10b981 },
+  softspace: { tierKey: 't3', monitorIdx: 2, waferIdx: 0, hex: 0x10b981 },
+};
+
+const FRONTIER_CORE_COLOR_MAP: Record<string, number> = {
+  'hireti-sweetzerland': 0xf43f5e,
+  hireti: 0xf43f5e,
+  'privacy-first-ai-work-tracker': 0x00f2fe,
+  chronoai: 0x00f2fe,
+  'soft-space-super-app': 0x10b981,
+  softspace: 0x10b981,
+  'petronas-pies-energy-ai': 0xfbbf24,
+  'omni-workstation': 0x8b5cf6,
+};
+
 /**
  * Act5Frontier
  * Constructs and manages Act 5 The Frontier (Multi-Modal Agentic Systems & Fintech Value Engine):
@@ -20,7 +56,7 @@ export interface Act5FrontierOptions {
  * - 96-node Instanced Constellation Swarm
  * - Titanium Gyroscope Group (outer rings & central core)
  */
-export class Act5Frontier {
+export class Act5Frontier implements InteractiveAct {
   private frontierGroup: THREE.Group;
   private flagshipOrb: THREE.Mesh;
   private instancedNodes: THREE.InstancedMesh;
@@ -41,7 +77,14 @@ export class Act5Frontier {
   private selectedCoreSlug: string = 'hireti-sweetzerland';
   private frontierScreenMat: THREE.MeshStandardMaterial;
   private enterpriseWorkstationGroup: THREE.Group;
-  private glbCoreAccentMats: THREE.MeshStandardMaterial[] = [];
+  private tierGlbAccentMats: Record<'t1' | 't2' | 't3', THREE.MeshStandardMaterial[]> = {
+    t1: [],
+    t2: [],
+    t3: [],
+  };
+  private clonedGlbMats: THREE.Material[] = [];
+  private holoMonitors: FrontierMonitorEntry[] = [];
+  private hoveredPropId: string | null = null;
   private frontierConduitsGroup: THREE.Group;
   private frontierWaferRings: THREE.Mesh[] = [];
   private frontierTensorCore!: THREE.Mesh;
@@ -358,20 +401,6 @@ export class Act5Frontier {
     const standGeo = new THREE.CylinderGeometry(0.014, 0.020, 0.16, 8);
     this.disposableGeos.push(screenGeo, bezelGeo, standGeo);
 
-    const bezelMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.90,
-      roughness: 0.24,
-    });
-    const standMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      emissive: 0x9a3412,
-      emissiveIntensity: 0.35,
-      metalness: 0.72,
-      roughness: 0.28,
-    });
-    options.materialsList.push(bezelMat, standMat);
-
     const monitorSpecs = [
       {
         x: -0.44,
@@ -420,19 +449,39 @@ export class Act5Frontier {
         metalness: 0.30,
         side: THREE.DoubleSide,
       });
-      options.materialsList.push(mScreenMat);
+      const mBezelMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.90,
+        roughness: 0.24,
+      });
+      const mStandMat = new THREE.MeshStandardMaterial({
+        color: 0xf97316,
+        emissive: 0x9a3412,
+        emissiveIntensity: 0.35,
+        metalness: 0.72,
+        roughness: 0.28,
+      });
+      options.materialsList.push(mScreenMat, mBezelMat, mStandMat);
 
       const mPivot = new THREE.Group();
       mPivot.name = `FrontierHoloMonitor_${mIdx}`;
       mPivot.position.set(ms.x, 0.0, ms.z);
       mPivot.rotation.set(-0.22, ms.yaw, 0.0, 'YXZ');
 
-      const mBezel = new THREE.Mesh(bezelGeo, bezelMat);
+      const mBezel = new THREE.Mesh(bezelGeo, mBezelMat);
       mBezel.position.z = -0.010;
       const mScreen = new THREE.Mesh(screenGeo, mScreenMat);
-      const mStand = new THREE.Mesh(standGeo, standMat);
+      const mStand = new THREE.Mesh(standGeo, mStandMat);
       mStand.position.set(0.0, -0.15, -0.015);
       mPivot.add(mBezel, mScreen, mStand);
+
+      this.holoMonitors.push({
+        id: ms.subTargetId,
+        pivot: mPivot,
+        screenMat: mScreenMat,
+        bezelMat: mBezelMat,
+        standMat: mStandMat,
+      });
 
       const mTag = { type: 'subTargetProp', actIndex: 4, subTargetId: ms.subTargetId };
       mPivot.traverse((o) => {
@@ -490,41 +539,68 @@ export class Act5Frontier {
             if ((child as THREE.Mesh).isMesh) {
               child.castShadow = true;
               child.receiveShadow = true;
-              const mesh = child as THREE.Mesh;
-              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-              for (const m of mats) {
-                if (
-                  m &&
-                  /International_Orange/i.test(m.name || '') &&
-                  (m as THREE.MeshStandardMaterial).isMeshStandardMaterial &&
-                  !this.glbCoreAccentMats.includes(m as THREE.MeshStandardMaterial)
-                ) {
-                  this.glbCoreAccentMats.push(m as THREE.MeshStandardMaterial);
-                }
-              }
             }
             if (child.name === 'Prop_Core_Hireti_T1' || child.name === 'SM_Orbital_Lab_Rings') {
               const tag = { type: 'subTargetProp', actIndex: 4, subTargetId: 'hireti-sweetzerland' };
+              const clonedForTier = new Map<THREE.Material, THREE.Material>();
               child.traverse((sub) => {
                 sub.userData = { ...tag };
+                if (child.name !== 'Prop_Core_Hireti_T1' || !(sub as THREE.Mesh).isMesh) return;
+                const mesh = sub as THREE.Mesh;
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                const nextMats = mats.map((m) => {
+                  if (
+                    !m ||
+                    !/International_Orange|Lab_Quartz_Glass/i.test(m.name || '') ||
+                    !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial
+                  ) {
+                    return m;
+                  }
+                  const cached = clonedForTier.get(m);
+                  if (cached) return cached;
+                  const cloned = (m as THREE.MeshStandardMaterial).clone();
+                  clonedForTier.set(m, cloned);
+                  this.clonedGlbMats.push(cloned);
+                  this.tierGlbAccentMats.t1.push(cloned);
+                  return cloned;
+                });
+                mesh.material = Array.isArray(mesh.material)
+                  ? nextMats
+                  : (nextMats[0] ?? mesh.material);
               });
-            } else if (child.name === 'Prop_Core_Hireti_T2') {
+            } else if (child.name === 'Prop_Core_Hireti_T2' || child.name === 'Prop_Core_Hireti_T3') {
+              const isT2 = child.name === 'Prop_Core_Hireti_T2';
+              const tierKey: 't2' | 't3' = isT2 ? 't2' : 't3';
               const tag = {
                 type: 'subTargetProp',
                 actIndex: 4,
-                subTargetId: 'privacy-first-ai-work-tracker',
+                subTargetId: isT2 ? 'privacy-first-ai-work-tracker' : 'soft-space-super-app',
               };
+              const clonedForTier = new Map<THREE.Material, THREE.Material>();
               child.traverse((sub) => {
                 sub.userData = { ...tag };
-              });
-            } else if (child.name === 'Prop_Core_Hireti_T3') {
-              const tag = {
-                type: 'subTargetProp',
-                actIndex: 4,
-                subTargetId: 'soft-space-super-app',
-              };
-              child.traverse((sub) => {
-                sub.userData = { ...tag };
+                if (!(sub as THREE.Mesh).isMesh) return;
+                const mesh = sub as THREE.Mesh;
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                const nextMats = mats.map((m) => {
+                  if (
+                    !m ||
+                    !/International_Orange/i.test(m.name || '') ||
+                    !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial
+                  ) {
+                    return m;
+                  }
+                  const cached = clonedForTier.get(m);
+                  if (cached) return cached;
+                  const cloned = (m as THREE.MeshStandardMaterial).clone();
+                  clonedForTier.set(m, cloned);
+                  this.clonedGlbMats.push(cloned);
+                  this.tierGlbAccentMats[tierKey].push(cloned);
+                  return cloned;
+                });
+                mesh.material = Array.isArray(mesh.material)
+                  ? nextMats
+                  : (nextMats[0] ?? mesh.material);
               });
             }
           });
@@ -562,32 +638,120 @@ export class Act5Frontier {
   public getSelectedCoreSlug(): string { return this.selectedCoreSlug; }
   public isStrataExplodedState(): boolean { return this.isStrataExploded; }
 
-  public selectCore(slug: string, explode?: boolean): void {
+  public setHoveredProp(subTargetId: string | null): void {
+    if (this.hoveredPropId === subTargetId) return;
+    this.hoveredPropId = subTargetId;
+  }
+
+  private applyTierIsolation(delta: number | null, isReducedMotion: boolean): void {
+    const selectedSpec = this.selectedCoreSlug ? FRONTIER_CORE_MAP[this.selectedCoreSlug] : undefined;
+    const hoveredSpec = this.hoveredPropId ? FRONTIER_CORE_MAP[this.hoveredPropId] : undefined;
+    const globalAccentHex =
+      !selectedSpec && this.selectedCoreSlug
+        ? (FRONTIER_CORE_COLOR_MAP[this.selectedCoreSlug] ?? 0x00f2fe)
+        : undefined;
+
+    const tierKeys: readonly ('t1' | 't2' | 't3')[] = ['t1', 't2', 't3'];
+    for (const tk of tierKeys) {
+      const isSelected = selectedSpec?.tierKey === tk;
+      const isHovered = hoveredSpec?.tierKey === tk;
+      const activeHex = isSelected
+        ? selectedSpec!.hex
+        : isHovered
+          ? hoveredSpec!.hex
+          : (globalAccentHex ?? 0x9a3412);
+      const targetIntensity =
+        (isSelected ? 1.25 : globalAccentHex !== undefined ? 0.65 : 0.25) +
+        (isHovered ? 0.45 : 0);
+      for (const mat of this.tierGlbAccentMats[tk]) {
+        mat.emissive.setHex(activeHex);
+        mat.emissiveIntensity =
+          delta === null || isReducedMotion
+            ? targetIntensity
+            : THREE.MathUtils.damp(mat.emissiveIntensity, targetIntensity, 10.0, delta);
+      }
+    }
+
+    for (let i = 0; i < this.holoMonitors.length; i++) {
+      const mon = this.holoMonitors[i]!;
+      const isSelected = selectedSpec?.monitorIdx === i;
+      const isHovered = hoveredSpec?.monitorIdx === i;
+      const targetScreenEmissive = isSelected ? 0.95 : isHovered ? 0.78 : 0.45;
+      const targetStandHex = isSelected
+        ? selectedSpec!.hex
+        : isHovered
+          ? hoveredSpec!.hex
+          : 0x9a3412;
+      const targetStandEmissive = (isSelected ? 0.90 : 0.20) + (isHovered ? 0.45 : 0);
+      const targetScale = isHovered ? 1.07 : isSelected ? 1.03 : 1.0;
+
+      mon.standMat.emissive.setHex(targetStandHex);
+      if (delta === null || isReducedMotion) {
+        mon.screenMat.emissiveIntensity = targetScreenEmissive;
+        mon.standMat.emissiveIntensity = targetStandEmissive;
+        mon.pivot.scale.setScalar(targetScale);
+      } else {
+        mon.screenMat.emissiveIntensity = THREE.MathUtils.damp(
+          mon.screenMat.emissiveIntensity,
+          targetScreenEmissive,
+          10.0,
+          delta
+        );
+        mon.standMat.emissiveIntensity = THREE.MathUtils.damp(
+          mon.standMat.emissiveIntensity,
+          targetStandEmissive,
+          10.0,
+          delta
+        );
+        mon.pivot.scale.setScalar(
+          THREE.MathUtils.damp(mon.pivot.scale.x, targetScale, 10.0, delta)
+        );
+      }
+    }
+
+    const defaultWaferHexes = [0x22d3ee, 0xf97316, 0x22d3ee] as const;
+    for (let wIdx = 0; wIdx < this.frontierWaferRings.length; wIdx++) {
+      const ring = this.frontierWaferRings[wIdx]!;
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      const isSelected = selectedSpec?.waferIdx === wIdx;
+      const isHovered = hoveredSpec?.waferIdx === wIdx;
+      const targetHex = isSelected
+        ? selectedSpec!.hex
+        : isHovered
+          ? hoveredSpec!.hex
+          : (defaultWaferHexes[wIdx] ?? 0x22d3ee);
+      const targetOpacity = isHovered ? 0.98 : isSelected ? 0.95 : 0.35;
+      mat.color.setHex(targetHex);
+      mat.opacity =
+        delta === null || isReducedMotion
+          ? targetOpacity
+          : THREE.MathUtils.damp(mat.opacity, targetOpacity, 10.0, delta);
+    }
+  }
+
+  public selectCore(slug: string | null, explode?: boolean): void {
+    if (slug === null) {
+      this.selectedCoreSlug = '';
+      if (typeof explode === 'boolean') {
+        this.isStrataExploded = explode;
+      }
+      this.applyTierIsolation(null, true);
+      return;
+    }
+
     this.selectedCoreSlug = slug;
     if (typeof explode === 'boolean') {
       this.isStrataExploded = explode;
     } else {
       this.isStrataExploded = true;
     }
-    const colorMap: Record<string, number> = {
-      'hireti-sweetzerland': 0xf43f5e,
-      hireti: 0xf43f5e,
-      'privacy-first-ai-work-tracker': 0x00f2fe,
-      chronoai: 0x00f2fe,
-      'soft-space-super-app': 0x10b981,
-      softspace: 0x10b981,
-      'petronas-pies-energy-ai': 0xfbbf24,
-      'omni-workstation': 0x8b5cf6,
-    };
-    const hex = colorMap[slug] ?? 0x00f2fe;
+    const hex = FRONTIER_CORE_COLOR_MAP[slug] ?? 0x00f2fe;
     (this.flagshipOrb.material as THREE.MeshStandardMaterial).color.setHex(hex);
     (this.flagshipOrb.material as THREE.MeshStandardMaterial).emissive.setHex(hex);
     (this.strataTier1.material as THREE.MeshBasicMaterial).color.setHex(hex);
     this.frontierScreenMat.emissive.setHex(hex);
-    for (const mat of this.glbCoreAccentMats) {
-      mat.emissive.setHex(hex);
-      mat.emissiveIntensity = 0.65;
-    }
+
+    this.applyTierIsolation(null, true);
   }
 
   public toggleStrataExplode(): boolean {
@@ -611,6 +775,7 @@ export class Act5Frontier {
     this.constellationSet.visible = isVisible;
     this.gyroscopeGroup.visible = isVisible;
     const clampedDelta = Math.min(delta, 0.1);
+    this.applyTierIsolation(clampedDelta, isReducedMotion);
     const targetExplode = this.isStrataExploded ? 1.0 : 0.0;
     this.explodeFactor = isReducedMotion
       ? targetExplode
@@ -681,6 +846,11 @@ export class Act5Frontier {
     for (const geo of this.disposableGeos) {
       geo.dispose();
     }
+    for (const mat of this.clonedGlbMats) {
+      mat.dispose();
+    }
+    this.clonedGlbMats = [];
+    this.tierGlbAccentMats = { t1: [], t2: [], t3: [] };
     this.disposableGeos = [];
     for (const tex of this.frontierHoloTextures) {
       tex.dispose();

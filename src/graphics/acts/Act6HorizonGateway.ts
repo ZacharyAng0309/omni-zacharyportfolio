@@ -5,6 +5,7 @@ import {
   resolveAssetUrl,
 } from '../core/gltfLoader';
 import { assetUrl } from '../../utils/assetUrl';
+import type { InteractiveAct } from './ActBase';
 
 export interface Act6HorizonGatewayOptions {
   scene: THREE.Scene;
@@ -19,7 +20,7 @@ export interface Act6HorizonGatewayOptions {
  * - Horizon beacon core & beacon point light
  * - Concentric radar rings
  */
-export class Act6HorizonGateway {
+export class Act6HorizonGateway implements InteractiveAct {
   private horizonGroup: THREE.Group;
   private horizonPortalLightArch: THREE.Mesh;
   private portalInnerRing: THREE.Mesh;
@@ -32,7 +33,10 @@ export class Act6HorizonGateway {
   private lensEquatorMats: THREE.MeshStandardMaterial[] = [];
   private selectedLensId: string = 'ai-systems';
   private glbInnerRingMats: THREE.MeshStandardMaterial[] = [];
+  private dispatchGlbMats: THREE.MeshStandardMaterial[] = [];
   private clonedArchMats: THREE.Material[] = [];
+  private hoveredPropId: string | null = null;
+  private reticleCoreMat!: THREE.MeshStandardMaterial;
   private disposableGeos: THREE.BufferGeometry[] = [];
   private studioEnvMap: THREE.Texture | null = null;
   private hasRequestedLoad: boolean = false;
@@ -267,6 +271,7 @@ export class Act6HorizonGateway {
       roughness: 0.2,
       metalness: 0.75,
     });
+    this.reticleCoreMat = reticleCoreMat;
     this.dispatchReticleCore = new THREE.Mesh(reticleCoreGeo, reticleCoreMat);
     this.dispatchReticleCore.name = 'HorizonDispatchReticleCore';
     this.dispatchReticleCore.position.y = 0.055;
@@ -340,8 +345,26 @@ export class Act6HorizonGateway {
             }
             if (child.name === 'Prop_Beacon_Dispatch') {
               const tag = { type: 'subTargetProp', actIndex: 5, subTargetId: 'direct-dispatch' };
+              const clonedDispatch = new Map<THREE.Material, THREE.Material>();
               child.traverse((sub) => {
                 sub.userData = { ...tag };
+                if (!(sub as THREE.Mesh).isMesh) return;
+                const mesh = sub as THREE.Mesh;
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                const nextMats = mats.map((m) => {
+                  if (!m || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) return m;
+                  if (!/champagne|bronze|accent|glow|teal|cyan/i.test(m.name || '')) return m;
+                  const cached = clonedDispatch.get(m);
+                  if (cached) return cached;
+                  const cloned = (m as THREE.MeshStandardMaterial).clone();
+                  clonedDispatch.set(m, cloned);
+                  this.clonedArchMats.push(cloned);
+                  this.dispatchGlbMats.push(cloned);
+                  return cloned;
+                });
+                mesh.material = Array.isArray(mesh.material)
+                  ? nextMats
+                  : (nextMats[0] ?? mesh.material);
               });
             } else if (/^Prop_Lens_Crystal_0([1-5])$/.test(child.name)) {
               const match = /^Prop_Lens_Crystal_0([1-5])$/.exec(child.name);
@@ -355,6 +378,7 @@ export class Act6HorizonGateway {
             const isInnerRing = child.name === 'SM_Portal_InnerRing';
             const isPortalArch = child.name === 'SM_Stargate_PortalArch';
             if (isInnerRing || isPortalArch) {
+              const clonedPortal = new Map<THREE.Material, THREE.Material>();
               child.traverse((sub) => {
                 if (!(sub as THREE.Mesh).isMesh) return;
                 const mesh = sub as THREE.Mesh;
@@ -368,18 +392,15 @@ export class Act6HorizonGateway {
                     isInnerRing ||
                     /champagne|bronze|accent|glow|teal|cyan/i.test(stdMat.name);
                   if (!isAccent) return m;
-                  if (isPortalArch) {
-                    const archMat = stdMat.clone();
-                    this.clonedArchMats.push(archMat);
-                    if (!this.glbInnerRingMats.includes(archMat)) {
-                      this.glbInnerRingMats.push(archMat);
-                    }
-                    return archMat;
+                  const cached = clonedPortal.get(m);
+                  if (cached) return cached;
+                  const clonedMat = stdMat.clone();
+                  clonedPortal.set(m, clonedMat);
+                  this.clonedArchMats.push(clonedMat);
+                  if (!this.glbInnerRingMats.includes(clonedMat)) {
+                    this.glbInnerRingMats.push(clonedMat);
                   }
-                  if (!this.glbInnerRingMats.includes(stdMat)) {
-                    this.glbInnerRingMats.push(stdMat);
-                  }
-                  return stdMat;
+                  return clonedMat;
                 });
                 mesh.material = Array.isArray(mesh.material)
                   ? updatedMats
@@ -411,6 +432,11 @@ export class Act6HorizonGateway {
   public getHorizonGroup(): THREE.Group { return this.horizonGroup; }
   public getBeaconLight(): THREE.PointLight { return this.horizonBeaconLight; }
   public getSelectedLensId(): string { return this.selectedLensId; }
+
+  public setHoveredProp(subTargetId: string | null): void {
+    if (this.hoveredPropId === subTargetId) return;
+    this.hoveredPropId = subTargetId;
+  }
 
   private resolveLensHex(lensId: string, colorHex?: string): number {
     const colorMap: Record<string, number> = {
@@ -466,33 +492,108 @@ export class Act6HorizonGateway {
 
   public update(delta: number, isReducedMotion: boolean = false): void {
     const clampedDelta = Math.min(delta, 0.1);
-    if (!isReducedMotion) {
-      if (!this.isGlbLoaded) {
-        this.radarRings.forEach((r, idx) => {
-          r.rotation.z += clampedDelta * (0.2 + idx * 0.1);
-        });
-        this.portalInnerRing.rotation.z = Math.sin(Date.now() * 0.0015) * 0.08;
+    const isHoverDispatch = this.hoveredPropId === 'direct-dispatch';
+
+    const targetDispatchScale = isHoverDispatch ? 1.10 : 1.0;
+    const targetDomeOpacity = isHoverDispatch ? 0.55 : 0.30;
+    const targetRangeOpacity = isHoverDispatch ? 1.0 : 0.78;
+    const targetReticleEmissive = isHoverDispatch ? 1.45 : 0.95;
+    const targetDispatchGlbEmissive = isHoverDispatch ? 0.95 : 0.25;
+
+    if (isReducedMotion) {
+      this.dispatchReticleGroup.scale.setScalar(targetDispatchScale);
+      this.dispatchRadarDomeMat.opacity = targetDomeOpacity;
+      this.dispatchRangeRingMat.opacity = targetRangeOpacity;
+      this.reticleCoreMat.emissiveIntensity = targetReticleEmissive;
+      for (const mat of this.dispatchGlbMats) {
+        mat.emissive.setHex(isHoverDispatch ? 0x00f2fe : 0x000000);
+        mat.emissiveIntensity = targetDispatchGlbEmissive;
       }
       this.lensCrystals.forEach((crystal, idx) => {
         const isSel = crystal.userData.subTargetId === this.selectedLensId;
-        const targetScale = isSel ? 1.36 : 1.0;
-        crystal.scale.setScalar(THREE.MathUtils.damp(crystal.scale.x, targetScale, 10.0, clampedDelta));
-        crystal.rotation.y += clampedDelta * (isSel ? 1.8 : 0.7);
+        const isHov =
+          this.hoveredPropId !== null && crystal.userData.subTargetId === this.hoveredPropId;
+        const targetScale = isSel ? (isHov ? 1.42 : 1.36) : isHov ? 1.18 : 1.0;
+        crystal.scale.setScalar(targetScale);
+        const cMat = crystal.material as THREE.MeshStandardMaterial;
+        cMat.emissiveIntensity = (isSel ? 1.25 : 0.35) + (isHov ? 0.45 : 0);
         const eqMat = this.lensEquatorMats[idx];
         if (eqMat) {
-          eqMat.emissiveIntensity = THREE.MathUtils.damp(eqMat.emissiveIntensity, isSel ? 1.35 : 0.62, 8.0, clampedDelta);
+          eqMat.emissiveIntensity = (isSel ? 1.35 : 0.62) + (isHov ? 0.50 : 0);
         }
       });
-      this.lensGimbalsOuter.forEach((g, idx) => {
-        g.rotation.z += clampedDelta * (0.85 + idx * 0.12);
-      });
-      this.lensGimbalsInner.forEach((g, idx) => {
-        g.rotation.x -= clampedDelta * (1.05 + idx * 0.10);
-      });
-      this.dispatchReticleGroup.rotation.y += clampedDelta * 0.40;
-      this.dispatchRadarSweep.rotation.z -= clampedDelta * 2.1;
-      this.dispatchReticleCore.rotation.y -= clampedDelta * 1.1;
+      return;
     }
+
+    if (!this.isGlbLoaded) {
+      this.radarRings.forEach((r, idx) => {
+        r.rotation.z += clampedDelta * (0.2 + idx * 0.1);
+      });
+      this.portalInnerRing.rotation.z = Math.sin(Date.now() * 0.0015) * 0.08;
+    }
+    this.lensCrystals.forEach((crystal, idx) => {
+      const isSel = crystal.userData.subTargetId === this.selectedLensId;
+      const isHov =
+        this.hoveredPropId !== null && crystal.userData.subTargetId === this.hoveredPropId;
+      const targetScale = isSel ? (isHov ? 1.42 : 1.36) : isHov ? 1.18 : 1.0;
+      crystal.scale.setScalar(THREE.MathUtils.damp(crystal.scale.x, targetScale, 10.0, clampedDelta));
+      crystal.rotation.y += clampedDelta * (isSel || isHov ? 1.8 : 0.7);
+      const cMat = crystal.material as THREE.MeshStandardMaterial;
+      cMat.emissiveIntensity = THREE.MathUtils.damp(
+        cMat.emissiveIntensity,
+        (isSel ? 1.25 : 0.35) + (isHov ? 0.45 : 0),
+        8.0,
+        clampedDelta
+      );
+      const eqMat = this.lensEquatorMats[idx];
+      if (eqMat) {
+        eqMat.emissiveIntensity = THREE.MathUtils.damp(
+          eqMat.emissiveIntensity,
+          (isSel ? 1.35 : 0.62) + (isHov ? 0.50 : 0),
+          8.0,
+          clampedDelta
+        );
+      }
+    });
+    this.lensGimbalsOuter.forEach((g, idx) => {
+      g.rotation.z += clampedDelta * (0.85 + idx * 0.12);
+    });
+    this.lensGimbalsInner.forEach((g, idx) => {
+      g.rotation.x -= clampedDelta * (1.05 + idx * 0.10);
+    });
+    this.dispatchReticleGroup.scale.setScalar(
+      THREE.MathUtils.damp(this.dispatchReticleGroup.scale.x, targetDispatchScale, 10.0, clampedDelta)
+    );
+    this.dispatchRadarDomeMat.opacity = THREE.MathUtils.damp(
+      this.dispatchRadarDomeMat.opacity,
+      targetDomeOpacity,
+      10.0,
+      clampedDelta
+    );
+    this.dispatchRangeRingMat.opacity = THREE.MathUtils.damp(
+      this.dispatchRangeRingMat.opacity,
+      targetRangeOpacity,
+      10.0,
+      clampedDelta
+    );
+    this.reticleCoreMat.emissiveIntensity = THREE.MathUtils.damp(
+      this.reticleCoreMat.emissiveIntensity,
+      targetReticleEmissive,
+      10.0,
+      clampedDelta
+    );
+    for (const mat of this.dispatchGlbMats) {
+      mat.emissive.setHex(isHoverDispatch ? 0x00f2fe : 0x000000);
+      mat.emissiveIntensity = THREE.MathUtils.damp(
+        mat.emissiveIntensity,
+        targetDispatchGlbEmissive,
+        10.0,
+        clampedDelta
+      );
+    }
+    this.dispatchReticleGroup.rotation.y += clampedDelta * 0.40;
+    this.dispatchRadarSweep.rotation.z -= clampedDelta * 2.1;
+    this.dispatchReticleCore.rotation.y -= clampedDelta * 1.1;
   }
 
   public dispose(): void {
@@ -506,5 +607,6 @@ export class Act6HorizonGateway {
     this.disposableGeos = [];
     this.clonedArchMats = [];
     this.glbInnerRingMats = [];
+    this.dispatchGlbMats = [];
   }
 }

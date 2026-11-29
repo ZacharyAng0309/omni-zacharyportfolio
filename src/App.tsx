@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { ThreeCanvas } from './graphics/ThreeCanvas';
 import { NavbarHUD } from './components/NavbarHUD';
 import { CinemaTimelineHUD } from './components/CinemaTimelineHUD';
-import { WhisperStageHUD } from './components/WhisperStageHUD';
+import { WhisperStageHUD, type CompanionActionState } from './components/WhisperStageHUD';
 import { WHISPER_ACTS } from './data/whisperActs';
 import { DiegeticHotspotLayer } from './components/DiegeticHotspotLayer';
 import { SlideOverInspectionSheet } from './components/SlideOverInspectionSheet';
@@ -19,6 +19,17 @@ import { SceneController } from './graphics/SceneController';
 
 const SECTION_IDS = ['hero', 'timeline', 'vault', 'summit', 'ai-solutions', 'contact'] as const;
 
+function isValidCompanionActionState(val: unknown): val is CompanionActionState {
+  return (
+    val === 'idle' ||
+    val === 'intro' ||
+    val === 'usher' ||
+    val === 'present' ||
+    val === 'walk' ||
+    val === 'greet'
+  );
+}
+
 export default function App() {
   const { scrollProgress, activeSection } = useScrollProgress();
   const [isReducedMotion, toggleReducedMotion] = usePrefersReducedMotion();
@@ -26,6 +37,10 @@ export default function App() {
   const [isPressModalOpen, setIsPressModalOpen] = useState(false);
   const [controller, setController] = useState<SceneController | null>(null);
   const [isAudioEnabled, setIsAudioEnabled] = useState(false);
+  const [cameraFovDeg, setCameraFovDeg] = useState<number>(46);
+  const [companionActionState, setCompanionActionState] = useState<CompanionActionState>('idle');
+  const lastFovRef = useRef<number>(46);
+  const lastCompanionStateRef = useRef<CompanionActionState>('idle');
 
   // 4-State Interactive Choreographer UI State
   const [isSheetOpen, setIsSheetOpen] = useState(false);
@@ -130,6 +145,41 @@ export default function App() {
     },
     [controller, scrollTo]
   );
+
+  useEffect(() => {
+    if (!controller || typeof window === 'undefined') return;
+    let rafId: number | null = null;
+    let isCancelled = false;
+
+    const syncTelemetry = () => {
+      if (isCancelled) return;
+      const rawFov = typeof controller.getCurrentFov === 'function' ? controller.getCurrentFov() : undefined;
+      if (typeof rawFov === 'number' && Number.isFinite(rawFov) && rawFov > 0 && rawFov < 180) {
+        const roundedFov = Math.round(rawFov);
+        if (roundedFov > 0 && roundedFov < 180 && roundedFov !== lastFovRef.current) {
+          lastFovRef.current = roundedFov;
+          setCameraFovDeg(roundedFov);
+        }
+      }
+      const rawActionState =
+        typeof controller.getCompanionActionState === 'function'
+          ? controller.getCompanionActionState()
+          : undefined;
+      if (isValidCompanionActionState(rawActionState) && rawActionState !== lastCompanionStateRef.current) {
+        lastCompanionStateRef.current = rawActionState;
+        setCompanionActionState(rawActionState);
+      }
+      rafId = window.requestAnimationFrame(syncTelemetry);
+    };
+
+    syncTelemetry();
+    return () => {
+      isCancelled = true;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [controller]);
 
   const handleControllerReady = useCallback((sc: SceneController | null) => {
     setController(sc);
@@ -273,6 +323,7 @@ export default function App() {
         scrollProgress={scrollProgress}
         activeSection={activeSection}
         isReducedMotion={isReducedMotion}
+        cameraFovDeg={cameraFovDeg}
         onSelectChapter={handleNavigateToSection}
         onScrubStart={handleScrubTimelineStart}
       />
@@ -292,6 +343,7 @@ export default function App() {
         scrollProgress={scrollProgress}
         activeSubTargetId={activeSubTargetId}
         isSheetOpen={isSheetOpen}
+        companionActionState={companionActionState}
         onSelectSubTarget={handleSelectSubTarget}
         onToggleSheet={handleToggleSheet}
         onClearFocus={handleCloseSheet}

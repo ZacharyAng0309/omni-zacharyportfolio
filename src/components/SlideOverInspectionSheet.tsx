@@ -67,6 +67,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
     PERSONAL_INTEREST_LENSES[0]?.approachSubject ?? 'AI Systems & Multi-Agent Strategy Inquiry'
   );
   const [formData, setFormData] = useState({ name: '', email: '', message: '' });
+  const [formErrors, setFormErrors] = useState<{ name?: string; email?: string; message?: string }>({});
   const [submitted, setSubmitted] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [prevSubTargetId, setPrevSubTargetId] = useState<string | null>(activeSubTargetId);
@@ -160,13 +161,15 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
     }
   };
 
-  // Escape key closes the slide-over inspection sheet
+  // Escape key closes the slide-over inspection sheet (unless a higher-priority modal/menu already handled it)
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
+      if (e.key !== 'Escape') return;
+      if (e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][aria-label="Mobile Navigation"]')) return;
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -220,7 +223,29 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name || !formData.email || !formData.message) return;
+    const trimmedName = formData.name.trim();
+    const trimmedEmail = formData.email.trim();
+    const trimmedMessage = formData.message.trim();
+    const nextErrors: { name?: string; email?: string; message?: string } = {};
+
+    if (!trimmedName) {
+      nextErrors.name = 'Please enter your name or organization.';
+    }
+    if (!trimmedEmail) {
+      nextErrors.email = 'Please enter your email address.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = 'Please enter a valid email address.';
+    }
+    if (!trimmedMessage) {
+      nextErrors.message = 'Please share your project scope or topic.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFormErrors(nextErrors);
+      return;
+    }
+
+    setFormErrors({});
     setSubmitted(true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
@@ -229,9 +254,9 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
         })
       );
     }
-    const subject = encodeURIComponent(`${inquirySubject} — ${formData.name}`);
+    const subject = encodeURIComponent(`${inquirySubject} — ${trimmedName}`);
     const body = encodeURIComponent(
-      `Topic: ${inquirySubject}\nFrom: ${formData.name} (${formData.email})\n\nMessage:\n${formData.message}`
+      `Topic: ${inquirySubject}\nFrom: ${trimmedName} (${trimmedEmail})\n\nMessage:\n${trimmedMessage}`
     );
     window.location.href = `mailto:ziyang.ang02@gmail.com?subject=${subject}&body=${body}`;
     if (submitTimeoutRef.current) clearTimeout(submitTimeoutRef.current);
@@ -284,6 +309,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                     key={tab.code}
                     type="button"
                     data-testid={`sheet-tab-act-${tab.actIndex}`}
+                    aria-pressed={isCurrent}
                     title={`${tab.code} · ${tab.label}`}
                     onClick={() => onSelectAct(tab.actIndex)}
                     style={
@@ -295,10 +321,10 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                           }
                         : undefined
                     }
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono transition-all cursor-pointer border ${
+                    className={`relative inline-flex items-center justify-center min-w-[26px] min-h-[32px] sm:min-w-[30px] sm:min-h-[34px] px-1.5 py-1 rounded-md text-[10px] font-mono transition-all cursor-pointer border before:content-[''] before:absolute before:-inset-y-1.5 before:inset-x-0 ${
                       isCurrent
                         ? 'font-semibold'
-                        : 'bg-white/[0.03] text-neutral-400 hover:text-[#F4F0EA] border-white/5'
+                        : 'bg-white/[0.03] text-[#B8B0A4] hover:text-[#F4F0EA] border-white/10'
                     }`}
                   >
                     {tab.code}
@@ -313,7 +339,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
               data-testid="close-inspection-sheet-btn"
               aria-label="Close inspection sheet"
               onClick={onClose}
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-[#D6D0C4] hover:text-[#F4F0EA] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
+              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-[#D6D0C4] hover:text-[#F4F0EA] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -330,8 +356,9 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                   key={target.id}
                   type="button"
                   data-testid={`sheet-subtarget-${target.id}`}
+                  aria-pressed={isSelected}
                   onClick={() => onSelectSubTarget(activeActIndex, target.id)}
-                  className={`shrink-0 px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-md text-[10px] font-mono transition-all cursor-pointer border ${
+                  className={`shrink-0 min-h-[36px] sm:min-h-[32px] inline-flex items-center px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-md text-[10px] font-mono transition-all cursor-pointer border ${
                     isSelected
                       ? 'bg-[#F4F0EA] text-[#14110f] font-semibold border-[#F4F0EA]'
                       : 'bg-white/[0.05] text-[#D6D0C4] hover:text-[#F4F0EA] border-white/10'
@@ -454,7 +481,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             <h3 className="text-lg font-bold text-[#F4F0EA] font-display">
               Academic Foundations &amp; Career Ascent
             </h3>
-            <p className="text-xs text-neutral-400">
+            <p className="text-xs text-[#B8B0A4]">
               Click any milestone volume to slide the book off the 3D mahogany shelf and update the Illuminated Tome.
             </p>
           </div>
@@ -465,42 +492,37 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
               const targetVol = volMap[idx] ?? 'vol-3';
               const isVolActive = activeSubTargetId === targetVol;
               return (
-                <div
+                <button
                   key={mile.id}
-                  role="button"
-                  tabIndex={0}
+                  type="button"
+                  aria-pressed={isVolActive}
                   data-subtarget-active={isVolActive ? 'true' : 'false'}
                   onClick={() => onSelectSubTarget(1, targetVol)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectSubTarget(1, targetVol);
-                    }
-                  }}
-                  className={`p-3.5 rounded-2xl hover:bg-white/[0.07] focus-visible:bg-white/[0.08] border focus-visible:border-[#d4a359] transition-all cursor-pointer space-y-1.5 ${
+                  className={`w-full text-left block p-3.5 rounded-2xl hover:bg-white/[0.07] focus-visible:bg-white/[0.08] border focus-visible:border-[#d4a359] transition-all cursor-pointer space-y-1.5 ${
                     isVolActive
                       ? 'bg-[#d4a359]/[0.10] border-[#d4a359]/60 shadow-[0_0_20px_rgba(212,163,89,0.14)]'
                       : 'bg-white/[0.03] border-white/10'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-[#d4a359]">
+                  <span className="flex items-center justify-between gap-2 text-[10px] font-mono text-[#d4a359]">
                     <span>{mile.period}</span>
                     <span className="px-2 py-0.5 rounded-full bg-white/10 text-[#D6D0C4]">
                       {mile.category}
                     </span>
-                  </div>
-                  <div className="text-sm font-bold text-[#F4F0EA]">{mile.role}</div>
-                  <div className="text-xs text-neutral-400">
+                  </span>
+                  <span className="block text-sm font-bold text-[#F4F0EA]">{mile.role}</span>
+                  <span className="block text-xs text-[#B8B0A4]">
                     {mile.organization} • {mile.location}
-                  </div>
-                  <ul className="space-y-1 pt-1 text-xs text-[#D6D0C4] list-disc list-inside">
+                  </span>
+                  <span className="block space-y-1 pt-1 text-xs text-[#D6D0C4]">
                     {mile.keyImpacts.slice(0, 2).map((impact, i) => (
-                      <li key={i} className="leading-relaxed">
-                        {impact}
-                      </li>
+                      <span key={i} className="flex items-start gap-2 leading-relaxed">
+                        <span aria-hidden="true" className="text-[#d4a359] mt-0.5">•</span>
+                        <span>{impact}</span>
+                      </span>
                     ))}
-                  </ul>
-                </div>
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -559,7 +581,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
               className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer border ${
                 credentialFilter === 'product-ba'
                   ? 'bg-purple-500/20 text-purple-300 border-purple-400/50 font-semibold'
-                  : 'bg-white/[0.04] text-neutral-300 border-white/10'
+                  : 'bg-white/[0.04] text-[#D6D0C4] border-white/10'
               }`}
             >
               Product &amp; BA
@@ -573,7 +595,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
               className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer border ${
                 credentialFilter === 'global-wins'
                   ? 'bg-amber-500/20 text-amber-300 border-amber-400/50 font-semibold'
-                  : 'bg-white/[0.04] text-neutral-300 border-white/10'
+                  : 'bg-white/[0.04] text-[#D6D0C4] border-white/10'
               }`}
             >
               Academic &amp; Global Wins
@@ -600,11 +622,11 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                 >
                   <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
                     <span style={{ color: cred.color }}>{cred.badgeType}</span>
-                    <span className="text-neutral-400">{cred.issueDate}</span>
+                    <span className="text-[#B8B0A4]">{cred.issueDate}</span>
                   </div>
-                  <div className="text-sm font-bold text-white">{cred.title}</div>
-                  <div className="text-xs text-neutral-400">{cred.issuer}</div>
-                  <ul className="space-y-1 pt-1 text-xs text-neutral-300 list-disc list-inside">
+                  <div className="text-sm font-bold text-[#F4F0EA]">{cred.title}</div>
+                  <div className="text-xs text-[#B8B0A4]">{cred.issuer}</div>
+                  <ul className="space-y-1 pt-1 text-xs text-[#D6D0C4] list-disc list-inside">
                     {cred.highlights.slice(0, 3).map((h, idx) => (
                       <li key={idx}>{h}</li>
                     ))}
@@ -631,10 +653,10 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
               <Trophy className="w-3.5 h-3.5" />
               <span>Act 04 • Mount Pilatus Summit (2,128m)</span>
             </div>
-            <h3 className="text-lg font-bold text-white font-display">
+            <h3 className="text-lg font-bold text-[#F4F0EA] font-display">
               1st Place Worldwide • Team Sweetzerland
             </h3>
-            <p className="text-xs text-neutral-300 leading-relaxed">
+            <p className="text-xs text-[#D6D0C4] leading-relaxed">
               Triumphing over 53 international university teams at the Hilti IT Competition 2024, followed by an executive technical pitch in Schaan, Liechtenstein and scaling Mount Pilatus, Switzerland.
             </p>
           </div>
@@ -683,20 +705,20 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                       <div className="text-[10px] font-mono text-amber-400 uppercase">
                         {cite.source} • {cite.badge}
                       </div>
-                      <div className="text-xs font-bold text-white mt-0.5">{cite.title}</div>
+                      <div className="text-xs font-bold text-[#F4F0EA] mt-0.5">{cite.title}</div>
                     </div>
                     {isExpanded ? (
-                      <ChevronUp className="w-4 h-4 text-neutral-400 flex-shrink-0" />
+                      <ChevronUp className="w-4 h-4 text-[#B8B0A4] flex-shrink-0" />
                     ) : (
-                      <ChevronDown className="w-4 h-4 text-neutral-400 flex-shrink-0" />
+                      <ChevronDown className="w-4 h-4 text-[#B8B0A4] flex-shrink-0" />
                     )}
                   </button>
                   {isExpanded && (
-                    <div className="px-3.5 pb-3.5 pt-1 space-y-2 text-xs text-neutral-300 border-t border-white/5">
-                      <blockquote className="italic text-neutral-200 border-l-2 border-amber-400/60 pl-2.5">
+                    <div className="px-3.5 pb-3.5 pt-1 space-y-2 text-xs text-[#D6D0C4] border-t border-white/5">
+                      <blockquote className="italic text-[#F4F0EA]/90 border-l-2 border-amber-400/60 pl-2.5">
                         {cite.quote}
                       </blockquote>
-                      <p className="text-neutral-400 leading-relaxed">{cite.description}</p>
+                      <p className="text-[#B8B0A4] leading-relaxed">{cite.description}</p>
                       <a
                         href={cite.url}
                         target="_blank"
@@ -749,13 +771,13 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                       {study.category} • {study.role}
                     </span>
                   </div>
-                  <div className="text-sm font-bold text-white">{study.title}</div>
-                  <p className="text-xs text-neutral-300 leading-relaxed">{study.subtitle}</p>
+                  <div className="text-sm font-bold text-[#F4F0EA]">{study.title}</div>
+                  <p className="text-xs text-[#D6D0C4] leading-relaxed">{study.subtitle}</p>
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {study.techStack.slice(0, 4).map((tech) => (
                       <span
                         key={tech}
-                        className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-mono text-neutral-300"
+                        className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-mono text-[#D6D0C4]"
                       >
                         {tech}
                       </span>
@@ -769,14 +791,14 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                         onSelectSubTarget(4, study.slug);
                         onSelectCaseStudy(study);
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-white text-black hover:bg-neutral-200 text-xs font-semibold cursor-pointer transition-colors"
+                      className="px-3 py-1.5 rounded-xl bg-[#F4F0EA] text-[#14110f] hover:bg-[#e8e1d5] text-xs font-semibold cursor-pointer transition-colors"
                     >
                       Inspect Drawer
                     </button>
                     <button
                       type="button"
                       onClick={() => onSelectSubTarget(4, study.slug)}
-                      className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-neutral-200 text-xs font-mono cursor-pointer border border-white/10"
+                      className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[#D6D0C4] hover:text-[#F4F0EA] text-xs font-mono cursor-pointer border border-white/10"
                     >
                       Focus 3D Core
                     </button>
@@ -799,7 +821,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             <h3 className="text-lg font-bold text-[#F4F0EA] font-display">
               Personal Lenses &amp; Direct Dispatch
             </h3>
-            <p className="text-xs text-neutral-400">
+            <p className="text-xs text-[#B8B0A4]">
               Click any lens below to morph the 3D Horizon Observatory color theme and pre-fill your conversation topic.
             </p>
           </div>
@@ -877,14 +899,44 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
 
           {/* Direct Dispatch Form */}
           {submitted ? (
-            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-center space-y-1">
-              <CheckCircle2 className="w-6 h-6 mx-auto" />
+            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-center space-y-2.5">
+              <CheckCircle2 className="w-6 h-6 mx-auto text-emerald-300" />
               <div className="text-xs font-bold">Dispatch Prepared</div>
+              <p className="text-[11px] text-[#D6D0C4] leading-relaxed">
+                If your email client did not open automatically, copy{' '}
+                <span className="font-mono text-[#F4F0EA]">ziyang.ang02@gmail.com</span> above or send a follow-up below.
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCopyEmail}
+                  className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-mono text-[#F4F0EA] cursor-pointer transition-colors"
+                >
+                  {copiedEmail ? 'Email Copied' : 'Copy Email'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (submitTimeoutRef.current) {
+                      clearTimeout(submitTimeoutRef.current);
+                      submitTimeoutRef.current = null;
+                    }
+                    setSubmitted(false);
+                    setFormData({ name: '', email: '', message: '' });
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/15 border border-white/15 text-[11px] font-mono text-[#D6D0C4] cursor-pointer transition-colors"
+                >
+                  Compose Another
+                </button>
+              </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-2.5">
+            <form onSubmit={handleSubmit} noValidate className="space-y-3">
               <div>
-                <label htmlFor="dispatch-name" className="sr-only">
+                <label
+                  htmlFor="dispatch-name"
+                  className="block mb-1 text-[11px] font-mono uppercase tracking-wider text-[#D6D0C4]"
+                >
                   Your Name / Organization
                 </label>
                 <input
@@ -892,14 +944,29 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                   type="text"
                   autoComplete="name"
                   required
+                  aria-invalid={Boolean(formErrors.name)}
+                  aria-describedby={formErrors.name ? 'dispatch-name-error' : undefined}
                   placeholder="Your Name / Organization"
                   value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-[#F4F0EA] text-xs placeholder:text-neutral-500 focus:border-[#c8a97e]"
+                  onChange={(e) => {
+                    setFormData({ ...formData, name: e.target.value });
+                    if (formErrors.name) setFormErrors((prev) => ({ ...prev, name: undefined }));
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl bg-white/5 border text-[#F4F0EA] text-xs placeholder:text-[#A8A095] focus:border-[#c8a97e] ${
+                    formErrors.name ? 'border-rose-400/70' : 'border-white/10'
+                  }`}
                 />
+                {formErrors.name && (
+                  <p id="dispatch-name-error" role="alert" className="mt-1 text-[11px] text-rose-300">
+                    {formErrors.name}
+                  </p>
+                )}
               </div>
               <div>
-                <label htmlFor="dispatch-email" className="sr-only">
+                <label
+                  htmlFor="dispatch-email"
+                  className="block mb-1 text-[11px] font-mono uppercase tracking-wider text-[#D6D0C4]"
+                >
                   Corporate Email
                 </label>
                 <input
@@ -907,33 +974,63 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                   type="email"
                   autoComplete="email"
                   required
+                  aria-invalid={Boolean(formErrors.email)}
+                  aria-describedby={formErrors.email ? 'dispatch-email-error' : undefined}
                   placeholder="Corporate Email"
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-[#F4F0EA] text-xs placeholder:text-neutral-500 focus:border-[#c8a97e]"
+                  onChange={(e) => {
+                    setFormData({ ...formData, email: e.target.value });
+                    if (formErrors.email) setFormErrors((prev) => ({ ...prev, email: undefined }));
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl bg-white/5 border text-[#F4F0EA] text-xs placeholder:text-[#A8A095] focus:border-[#c8a97e] ${
+                    formErrors.email ? 'border-rose-400/70' : 'border-white/10'
+                  }`}
                 />
+                {formErrors.email && (
+                  <p id="dispatch-email-error" role="alert" className="mt-1 text-[11px] text-rose-300">
+                    {formErrors.email}
+                  </p>
+                )}
               </div>
               <div>
-                <label htmlFor="dispatch-message" className="sr-only">
-                  Project scope or collaboration topic
+                <label
+                  htmlFor="dispatch-message"
+                  className="block mb-1 text-[11px] font-mono uppercase tracking-wider text-[#D6D0C4]"
+                >
+                  Project Scope or Topic
                 </label>
                 <textarea
                   id="dispatch-message"
                   required
                   rows={3}
+                  aria-invalid={Boolean(formErrors.message)}
+                  aria-describedby={formErrors.message ? 'dispatch-message-error' : undefined}
                   placeholder="Project scope or collaboration topic..."
                   value={formData.message}
-                  onChange={(e) => setFormData({ ...formData, message: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-[#F4F0EA] text-xs placeholder:text-neutral-500 focus:border-[#c8a97e] resize-none"
+                  onChange={(e) => {
+                    setFormData({ ...formData, message: e.target.value });
+                    if (formErrors.message) setFormErrors((prev) => ({ ...prev, message: undefined }));
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl bg-white/5 border text-[#F4F0EA] text-xs placeholder:text-[#A8A095] focus:border-[#c8a97e] resize-none ${
+                    formErrors.message ? 'border-rose-400/70' : 'border-white/10'
+                  }`}
                 />
+                {formErrors.message && (
+                  <p id="dispatch-message-error" role="alert" className="mt-1 text-[11px] text-rose-300">
+                    {formErrors.message}
+                  </p>
+                )}
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 px-4 rounded-full bg-[#F4F0EA] text-[#14110f] text-xs font-semibold hover:bg-white transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-full bg-[#F4F0EA] text-[#14110f] text-xs font-semibold hover:bg-[#e8e1d5] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Transmit Direct Dispatch</span>
                 <Send className="w-3.5 h-3.5" />
               </button>
+              <p className="text-[11px] text-[#B8B0A4] text-center leading-relaxed">
+                Opens your default mail app — or copy <span className="font-mono text-[#D6D0C4]">ziyang.ang02@gmail.com</span> above if no mail client is configured.
+              </p>
             </form>
           )}
         </section>

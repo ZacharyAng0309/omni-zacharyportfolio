@@ -1,7 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Mail, EyeOff, Eye, Menu, X, Volume2, VolumeX } from 'lucide-react';
 import { scrollToSectionCinematic } from '../utils/cinematicScroll';
 import { WHISPER_ACTS } from '../data/whisperActs';
+
+const FOCUSABLE_SELECTOR = [
+  'button:not([disabled])',
+  '[href]:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"]):not([disabled])',
+].join(', ');
 
 interface NavbarHUDProps {
   activeSection: string;
@@ -21,6 +30,13 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
   onSelectSection,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const hamburgerBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileDialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasMobileMenuOpenRef = useRef(false);
+
+  const activeActAccent =
+    WHISPER_ACTS.find((a) => a.sectionId === activeSection)?.accentColor ?? '#c8a97e';
 
   const navItems = [
     { id: 'hero', label: '01. Overview' },
@@ -40,21 +56,113 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
     }
   };
 
-  // Close mobile menu on Escape key and lock body scroll
+  // Focus trap, Escape close, body scroll lock, and focus restoration for Mobile Navigation dialog
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsMobileMenuOpen(false);
-    };
     if (isMobileMenuOpen) {
+      wasMobileMenuOpenRef.current = true;
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
       document.body.style.overflow = 'hidden';
-      window.addEventListener('keydown', handleKeyDown);
-    } else {
-      document.body.style.overflow = '';
+
+      const focusFirstInDialog = () => {
+        const dialog = mobileDialogRef.current;
+        if (!dialog) return;
+        const focusable = dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+        focusable[0]?.focus();
+      };
+
+      focusFirstInDialog();
+      const timer = setTimeout(() => {
+        if (mobileDialogRef.current && !mobileDialogRef.current.contains(document.activeElement)) {
+          focusFirstInDialog();
+        }
+      }, 30);
+
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsMobileMenuOpen(false);
+          return;
+        }
+
+        if (e.key === 'Tab') {
+          const dialog = mobileDialogRef.current;
+          if (!dialog) return;
+          const focusable = dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+          if (focusable.length === 0) {
+            e.preventDefault();
+            return;
+          }
+
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (!first || !last) return;
+
+          if (!dialog.contains(document.activeElement)) {
+            e.preventDefault();
+            if (e.shiftKey) {
+              last.focus();
+            } else {
+              first.focus();
+            }
+            return;
+          }
+
+          if (e.shiftKey) {
+            if (document.activeElement === first) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else {
+            if (document.activeElement === last) {
+              e.preventDefault();
+              first.focus();
+            }
+          }
+        }
+      };
+
+      const handleResize = () => {
+        if (window.innerWidth >= 1024) {
+          setIsMobileMenuOpen(false);
+        }
+      };
+      const mql =
+        typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1024px)') : null;
+      const handleMediaChange = (e: MediaQueryListEvent) => {
+        if (e.matches || window.innerWidth >= 1024) {
+          setIsMobileMenuOpen(false);
+        }
+      };
+
+      window.addEventListener('keydown', handleKeyDown, true);
+      window.addEventListener('resize', handleResize);
+      mql?.addEventListener?.('change', handleMediaChange);
+      return () => {
+        clearTimeout(timer);
+        document.body.style.overflow = '';
+        window.removeEventListener('keydown', handleKeyDown, true);
+        window.removeEventListener('resize', handleResize);
+        mql?.removeEventListener?.('change', handleMediaChange);
+      };
     }
-    return () => {
-      document.body.style.overflow = '';
-      window.removeEventListener('keydown', handleKeyDown);
-    };
+
+    document.body.style.overflow = '';
+    if (wasMobileMenuOpenRef.current) {
+      wasMobileMenuOpenRef.current = false;
+      const prev = previousFocusRef.current;
+      if (
+        prev &&
+        prev !== document.body &&
+        typeof prev.focus === 'function' &&
+        document.body.contains(prev)
+      ) {
+        prev.focus();
+      } else {
+        hamburgerBtnRef.current?.focus();
+      }
+    }
+    return undefined;
   }, [isMobileMenuOpen]);
 
   return (
@@ -101,6 +209,8 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
               return (
                 <button
                   key={item.id}
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => scrollTo(item.id)}
                   className={`relative transition-colors cursor-pointer py-1 whitespace-nowrap ${
                     isActive
@@ -128,13 +238,15 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {onToggleAudio && (
               <button
+                type="button"
+                aria-pressed={isAudioEnabled}
                 onClick={onToggleAudio}
                 title={isAudioEnabled ? 'Mute Procedural Web Audio' : 'Enable Procedural Web Audio'}
                 aria-label={isAudioEnabled ? 'Mute Procedural Web Audio' : 'Enable Procedural Web Audio'}
                 className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
               >
                 {isAudioEnabled ? (
-                  <Volume2 className="w-4 h-4 text-cyan-400 animate-pulse" />
+                  <Volume2 className="w-4 h-4 animate-pulse" style={{ color: activeActAccent }} />
                 ) : (
                   <VolumeX className="w-4 h-4 text-neutral-400" />
                 )}
@@ -142,6 +254,8 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
             )}
 
             <button
+              type="button"
+              aria-pressed={isReducedMotion}
               onClick={onToggleReducedMotion}
               title={isReducedMotion ? 'Enable 3D Animations' : 'Reduce 3D Motion'}
               aria-label={isReducedMotion ? 'Enable 3D Animations' : 'Reduce 3D Motion'}
@@ -160,12 +274,14 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
 
             {/* Mobile Hamburger Toggle Button (min 44x44px touch target) */}
             <button
+              ref={hamburgerBtnRef}
+              type="button"
               onClick={() => setIsMobileMenuOpen((prev) => !prev)}
               aria-expanded={isMobileMenuOpen}
               aria-label={isMobileMenuOpen ? 'Close Navigation Menu' : 'Open Navigation Menu'}
               className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
             >
-              {isMobileMenuOpen ? <X className="w-5 h-5 text-cyan-400" /> : <Menu className="w-5 h-5" />}
+              {isMobileMenuOpen ? <X className="w-5 h-5 text-[#F4F0EA]" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </nav>
@@ -173,8 +289,10 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
         {/* Mobile Frosted Navigation Drawer / Dropdown */}
         {isMobileMenuOpen && (
           <div
-            className="pointer-events-auto lg:hidden max-w-5xl mx-auto mt-2 p-3.5 rounded-3xl bg-[#09090f]/95 backdrop-blur-2xl shadow-2xl animate-fadeIn border border-white/15 relative z-50 ring-1 ring-white/10"
+            ref={mobileDialogRef}
+            className="pointer-events-auto lg:hidden max-w-5xl mx-auto mt-2 p-3.5 rounded-3xl bg-[#12100e]/95 backdrop-blur-2xl shadow-2xl animate-fadeIn border border-white/15 relative z-50 ring-1 ring-white/10"
             role="dialog"
+            aria-modal="true"
             aria-label="Mobile Navigation"
           >
             <div className="flex flex-col space-y-1">
@@ -186,6 +304,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={isActive ? 'page' : undefined}
                     onClick={() => scrollTo(item.id)}
                     style={
                       isActive
@@ -216,12 +335,14 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
               <div className="pt-2 mt-2 border-t border-white/10 flex items-center gap-2">
                 {onToggleAudio && (
                   <button
+                    type="button"
+                    aria-pressed={isAudioEnabled}
                     onClick={onToggleAudio}
                     className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-full text-xs font-semibold bg-white/10 text-white hover:bg-white/20 transition-all cursor-pointer min-h-[44px]"
                   >
                     {isAudioEnabled ? (
                       <>
-                        <Volume2 className="w-4 h-4 text-cyan-400 animate-pulse" />
+                        <Volume2 className="w-4 h-4 animate-pulse" style={{ color: activeActAccent }} />
                         <span>Sound: On</span>
                       </>
                     ) : (

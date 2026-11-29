@@ -47,10 +47,60 @@ describe('CinemaTimelineHUD & SMPTE Timecode Formatter', () => {
     );
 
     const chapterBtn = screen.getByTestId('timeline-chapter-vault');
+    expect(chapterBtn.className).toContain('w-6');
     expect(chapterBtn.className).toContain('h-11');
     expect(chapterBtn.className).toContain('sm:w-11');
     fireEvent.click(chapterBtn);
     expect(onSelectChapter).toHaveBeenCalledWith('vault');
+  });
+
+  it('displays cameraFovDeg telemetry when provided and defaults to FOV 46MM • WEBGL2', () => {
+    const { container, rerender } = render(
+      <CinemaTimelineHUD
+        scrollProgress={0}
+        activeSection="hero"
+        onSelectChapter={vi.fn()}
+      />
+    );
+    expect(container.textContent).toContain('FOV 46MM • WEBGL2');
+
+    rerender(
+      <CinemaTimelineHUD
+        scrollProgress={0}
+        activeSection="hero"
+        cameraFovDeg={58.4}
+        onSelectChapter={vi.fn()}
+      />
+    );
+    expect(container.textContent).toContain('FOV 58° • WEBGL2');
+  });
+
+  it('shows cinema-hover-preview with shortCutLabel on track focus and keyboard scrubbing and hides on blur', () => {
+    render(
+      <CinemaTimelineHUD
+        scrollProgress={0.4}
+        activeSection="vault"
+        onSelectChapter={vi.fn()}
+        onScrubProgress={vi.fn()}
+      />
+    );
+
+    const slider = screen.getByTestId('cinema-timeline-track');
+    expect(screen.queryByTestId('cinema-hover-preview')).toBeNull();
+
+    fireEvent.focus(slider);
+    const focusPreview = screen.getByTestId('cinema-hover-preview');
+    expect(focusPreview.textContent).toContain('Crucible');
+    expect(focusPreview.textContent).toContain('00:00:36:00');
+    expect(focusPreview.className).toContain('top-[calc(100%+10px)]');
+
+    fireEvent.keyDown(slider, { key: 'End' });
+    const endPreview = screen.getByTestId('cinema-hover-preview');
+    expect(endPreview.textContent).toContain('Horizon');
+    expect(endPreview.textContent).toContain('00:01:30:00');
+
+    fireEvent.blur(slider);
+    expect(screen.queryByTestId('cinema-hover-preview')).toBeNull();
   });
 
   it('supports accessible keyboard and pointer scrubbing along the cinema filmstrip track and notifies onScrubStart', () => {
@@ -79,24 +129,34 @@ describe('CinemaTimelineHUD & SMPTE Timecode Formatter', () => {
     expect(onScrubStart).toHaveBeenCalledTimes(1);
     expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.45, 5));
 
-    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    // Rapid consecutive ArrowRight steps smoothly from keyboardRatio (0.45 -> 0.50) even before scrollProgress prop updates
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
     expect(onScrubStart).toHaveBeenCalledTimes(2);
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.50, 5));
+
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(onScrubStart).toHaveBeenCalledTimes(3);
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.45, 5));
+
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(onScrubStart).toHaveBeenCalledTimes(5);
     expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.35, 5));
 
     fireEvent.keyDown(slider, { key: 'Home' });
-    expect(onScrubStart).toHaveBeenCalledTimes(3);
+    expect(onScrubStart).toHaveBeenCalledTimes(6);
     expect(onScrubProgress).toHaveBeenLastCalledWith(0);
 
     fireEvent.keyDown(slider, { key: 'End' });
-    expect(onScrubStart).toHaveBeenCalledTimes(4);
+    expect(onScrubStart).toHaveBeenCalledTimes(7);
     expect(onScrubProgress).toHaveBeenLastCalledWith(1);
 
     fireEvent.pointerDown(slider, { clientX: 50, pointerId: 1 });
-    expect(onScrubStart).toHaveBeenCalledTimes(5);
+    expect(onScrubStart).toHaveBeenCalledTimes(8);
     expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.25, 5));
 
     fireEvent.pointerMove(slider, { clientX: 120, pointerId: 1 });
-    expect(onScrubStart).toHaveBeenCalledTimes(6);
+    expect(onScrubStart).toHaveBeenCalledTimes(9);
     expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.6, 5));
     fireEvent.pointerUp(slider, { pointerId: 1 });
 
@@ -139,6 +199,41 @@ describe('CinemaTimelineHUD & SMPTE Timecode Formatter', () => {
 
     fireEvent.pointerLeave(slider);
     expect(screen.queryByTestId('cinema-hover-preview')).toBeNull();
+  });
+
+  it('clears resting pointer hoverRatio on keyboard scrub so cinema-hover-preview reflects keyboard position and steps smoothly', () => {
+    const onScrubProgress = vi.fn();
+    render(
+      <CinemaTimelineHUD
+        scrollProgress={0.4}
+        activeSection="vault"
+        onSelectChapter={vi.fn()}
+        onScrubProgress={onScrubProgress}
+      />
+    );
+
+    const slider = screen.getByTestId('cinema-timeline-track');
+    Object.defineProperty(slider, 'getBoundingClientRect', {
+      value: () => ({ left: 0, width: 200, top: 0, right: 200, bottom: 10, height: 10 }),
+    });
+
+    // Pointer rests at 80% (Horizon / Frontier)
+    fireEvent.pointerMove(slider, { clientX: 160 });
+    expect(screen.getByTestId('cinema-hover-preview').textContent).toContain('00:01:12:00');
+
+    // Focus track and press Home -> keyboard scrub must supersede resting pointer hoverRatio
+    fireEvent.focus(slider);
+    fireEvent.keyDown(slider, { key: 'Home' });
+    expect(onScrubProgress).toHaveBeenLastCalledWith(0);
+    const previewAfterHome = screen.getByTestId('cinema-hover-preview');
+    expect(previewAfterHome.textContent).toContain('Atelier');
+    expect(previewAfterHome.textContent).toContain('00:00:00:00');
+
+    // Rapid consecutive ArrowRight presses step smoothly from 0 -> 0.05 -> 0.10
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.05, 5));
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.10, 5));
   });
 
   it('computes symmetric quintic easing, uses behavior instant to prevent CSS scroll-behavior smooth conflicts, ignores sheet-internal wheel, and falls back to scrollIntoView', () => {

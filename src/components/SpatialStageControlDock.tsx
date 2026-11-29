@@ -146,7 +146,7 @@ export const SpatialStageControlDock: React.FC<SpatialStageControlDockProps> = (
     <aside
       aria-label="3D Spatial Stage Control Dock"
       data-testid="spatial-stage-control-dock"
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:bottom-8 sm:right-10 z-40 flex items-center gap-1 sm:gap-2 p-1 sm:p-1.5 rounded-full bg-[#12100e]/88 border border-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_40px_rgba(0,0,0,0.75)] backdrop-blur-2xl max-w-[calc(100vw-1.25rem)]"
+      className="fixed bottom-3 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:bottom-6 sm:right-10 z-40 flex items-center gap-1 sm:gap-2 p-1 sm:p-1.5 rounded-full bg-[#12100e]/88 border border-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_40px_rgba(0,0,0,0.75)] backdrop-blur-2xl max-w-[calc(100vw-1.25rem)]"
     >
       {/* Accessible Stage Metadata (Visually hidden to prevent duplicating bottom-left Whisper HUD) */}
       <div className="sr-only">
@@ -161,7 +161,7 @@ export const SpatialStageControlDock: React.FC<SpatialStageControlDockProps> = (
         data-cursor="PEEK"
         aria-pressed={isPeekingStage}
         onClick={handleTogglePeek}
-        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer min-h-[38px] sm:min-h-[40px] ${
+        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer min-h-[42px] sm:min-h-[44px] ${
           isPeekingStage
             ? 'bg-[#F4F0EA] text-[#14110f] font-semibold'
             : 'text-[#D6D0C4] hover:text-[#F4F0EA] hover:bg-white/10'
@@ -182,7 +182,7 @@ export const SpatialStageControlDock: React.FC<SpatialStageControlDockProps> = (
         onClick={handleTriggerGesture}
         data-last-action={lastTriggeredAction ?? ''}
         style={{ color: isExplodeAction && isCurrentExploded ? '#14110f' : actAccent, backgroundColor: isExplodeAction && isCurrentExploded ? actAccent : undefined }}
-        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-wider whitespace-nowrap border transition-all cursor-pointer min-h-[38px] sm:min-h-[40px] ${
+        className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-wider whitespace-nowrap border transition-all cursor-pointer min-h-[42px] sm:min-h-[44px] ${
           isExplodeAction && isCurrentExploded
             ? 'font-semibold border-transparent shadow-[0_0_16px_rgba(212,180,131,0.35)]'
             : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/10 hover:text-[#F4F0EA]'

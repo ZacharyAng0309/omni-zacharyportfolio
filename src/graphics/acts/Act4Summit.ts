@@ -5,6 +5,7 @@ import {
   resolveAssetUrl,
 } from '../core/gltfLoader';
 import { assetUrl } from '../../utils/assetUrl';
+import type { InteractiveAct } from './ActBase';
 
 export interface Act4SummitOptions {
   scene: THREE.Scene;
@@ -21,7 +22,7 @@ export interface Act4SummitOptions {
  * - The Star Press Museum Parchment in right corridor (X > 0, DEF-03)
  * - Summit halo & raycast beacon
  */
-export class Act4Summit {
+export class Act4Summit implements InteractiveAct {
   private summitGroup: THREE.Group;
   private goldenTrophyGroup: THREE.Group;
   private graniteRidgeGroup: THREE.Group;
@@ -41,6 +42,16 @@ export class Act4Summit {
   private trophyCrownGroup: THREE.Group;
   private trophyRingOuter: THREE.Mesh;
   private trophyRingInner: THREE.Mesh;
+  private vRingMat!: THREE.MeshBasicMaterial;
+  private starPressPaperMat!: THREE.MeshStandardMaterial;
+  private schaanScreenMat!: THREE.MeshStandardMaterial;
+  private schaanPrismMat!: THREE.MeshBasicMaterial;
+  private waypointGlbMats: Map<'schaan-hq' | 'hilti-trophy' | 'star-press', THREE.MeshStandardMaterial[]> = new Map();
+  private glbMatBaseEmissive: WeakMap<THREE.Material, { hex: number; intensity: number }> = new WeakMap();
+  private clonedGlbMats: THREE.Material[] = [];
+  private hoveredPropId: string | null = null;
+  private summitPulseRemaining: number = 0;
+  private summitPulseDuration: number = 3.0;
   private disposableGeos: THREE.BufferGeometry[] = [];
   private selectedWaypointId: string = 'hilti-trophy';
   private onSelectSummitBeacon?: () => void;
@@ -251,6 +262,7 @@ export class Act4Summit {
       metalness: 0.04,
       side: THREE.DoubleSide,
     });
+    this.starPressPaperMat = paperMat;
     this.starPressPaperMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.48), paperMat);
     this.starPressPaperMesh.name = 'StarPressPaperMesh';
     this.starPressPaperMesh.userData = { type: 'subTargetProp', actIndex: 3, subTargetId: 'star-press' };
@@ -362,6 +374,7 @@ export class Act4Summit {
       metalness: 0.25,
       side: THREE.DoubleSide,
     });
+    this.schaanScreenMat = schaanScreenMat;
     const schaanBezelMat = new THREE.MeshStandardMaterial({
       color: 0xd4a338,
       metalness: 0.90,
@@ -373,6 +386,7 @@ export class Act4Summit {
       opacity: 0.78,
       wireframe: true,
     });
+    this.schaanPrismMat = schaanPrismMat;
 
     const schaanConsoleGroup = new THREE.Group();
     schaanConsoleGroup.rotation.set(-0.46, 0.28, 0, 'YXZ');
@@ -405,6 +419,7 @@ export class Act4Summit {
       transparent: true,
       opacity: 0.70,
     });
+    this.vRingMat = vRingMat;
     this.trophyRingOuter = new THREE.Mesh(vRingOuterGeo, vRingMat);
     this.trophyRingOuter.name = 'TrophyVictoryRingOuter';
     this.trophyRingOuter.rotation.set(Math.PI / 2 - 0.34, 0.24, 0.0);
@@ -494,21 +509,52 @@ export class Act4Summit {
               child.castShadow = !isMassifMesh;
               child.receiveShadow = !isMassifMesh;
             }
-            if (child.name === 'Prop_Beacon_Schaan') {
-              const tag = { type: 'subTargetProp', actIndex: 3, subTargetId: 'schaan-hq' };
+            if (
+              child.name === 'Prop_Beacon_Schaan' ||
+              child.name === 'Prop_Trophy_Hilti24k' ||
+              child.name === 'Prop_Star_PressFrame'
+            ) {
+              const waypointId: 'schaan-hq' | 'hilti-trophy' | 'star-press' =
+                child.name === 'Prop_Beacon_Schaan'
+                  ? 'schaan-hq'
+                  : child.name === 'Prop_Trophy_Hilti24k'
+                    ? 'hilti-trophy'
+                    : 'star-press';
+              const tag = { type: 'subTargetProp', actIndex: 3, subTargetId: waypointId };
+              const clonedForWaypoint = new Map<THREE.Material, THREE.Material>();
+              const bucket = this.waypointGlbMats.get(waypointId) ?? [];
               child.traverse((sub) => {
                 sub.userData = { ...tag };
+                if (!(sub as THREE.Mesh).isMesh) return;
+                const mesh = sub as THREE.Mesh;
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                const nextMats = mats.map((m) => {
+                  if (
+                    !m ||
+                    !/24K_Hilti_Gold|Hilti_Crimson/i.test(m.name || '') ||
+                    !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial
+                  ) {
+                    return m;
+                  }
+                  const cached = clonedForWaypoint.get(m);
+                  if (cached) return cached;
+                  const cloned = (m as THREE.MeshStandardMaterial).clone();
+                  clonedForWaypoint.set(m, cloned);
+                  this.clonedGlbMats.push(cloned);
+                  this.glbMatBaseEmissive.set(cloned, {
+                    hex: cloned.emissive.getHex(),
+                    intensity: cloned.emissiveIntensity,
+                  });
+                  if (!bucket.includes(cloned)) {
+                    bucket.push(cloned);
+                  }
+                  return cloned;
+                });
+                mesh.material = Array.isArray(mesh.material)
+                  ? nextMats
+                  : (nextMats[0] ?? mesh.material);
               });
-            } else if (child.name === 'Prop_Trophy_Hilti24k') {
-              const tag = { type: 'subTargetProp', actIndex: 3, subTargetId: 'hilti-trophy' };
-              child.traverse((sub) => {
-                sub.userData = { ...tag };
-              });
-            } else if (child.name === 'Prop_Star_PressFrame') {
-              const tag = { type: 'subTargetProp', actIndex: 3, subTargetId: 'star-press' };
-              child.traverse((sub) => {
-                sub.userData = { ...tag };
-              });
+              this.waypointGlbMats.set(waypointId, bucket);
             }
           });
 
@@ -549,10 +595,73 @@ export class Act4Summit {
   public getSummitBeaconLight(): THREE.PointLight { return this.summitBeaconLight; }
   public getSelectedWaypointId(): string { return this.selectedWaypointId; }
 
+  public isSummitPulsing(): boolean {
+    return this.summitPulseRemaining > 0;
+  }
+
+  public triggerSummitPulse(durationSec: number = 3.0): void {
+    if (!Number.isFinite(durationSec) || durationSec <= 0) {
+      this.summitPulseRemaining = 0;
+      return;
+    }
+    this.summitPulseDuration = Math.max(0.001, durationSec);
+    this.summitPulseRemaining = durationSec;
+    this.summitBeaconLight.intensity = 5.5;
+    this.vRingMat.opacity = 1.0;
+    this.trophyCrownGroup.scale.setScalar(1.16);
+    if (!this.isGlbLoaded) {
+      (this.auroraBeamMesh.material as THREE.MeshBasicMaterial).opacity = 0.42;
+    }
+    const trophyMats = this.waypointGlbMats.get('hilti-trophy') ?? [];
+    for (const mat of trophyMats) {
+      mat.emissive.setHex(0xffd700);
+      mat.emissiveIntensity = 1.45;
+    }
+  }
+
+  public setHoveredProp(subTargetId: string | null): void {
+    if (this.hoveredPropId === subTargetId) return;
+    this.hoveredPropId = subTargetId;
+  }
+
   public selectWaypoint(waypointId: string): void {
     this.selectedWaypointId = waypointId;
     const auroraMat = this.auroraBeamMesh.material as THREE.MeshBasicMaterial;
     auroraMat.opacity = waypointId === 'hilti-trophy' ? 0.35 : 0.14;
+
+    this.schaanHoloGroup.scale.setScalar(waypointId === 'schaan-hq' ? 1.08 : 1.0);
+    this.trophyCrownGroup.scale.setScalar(
+      this.isSummitPulsing() ? 1.16 : waypointId === 'hilti-trophy' ? 1.08 : 1.0
+    );
+    this.vRingMat.opacity = this.isSummitPulsing() ? 1.0 : waypointId === 'hilti-trophy' ? 0.92 : 0.70;
+    this.schaanPrismMat.opacity = waypointId === 'schaan-hq' ? 0.98 : 0.78;
+    if (waypointId === 'star-press') {
+      this.starPressPaperMat.emissive.setHex(0xffe4b5);
+      this.starPressPaperMat.emissiveIntensity = 0.22;
+    } else {
+      this.starPressPaperMat.emissive.setHex(0x000000);
+      this.starPressPaperMat.emissiveIntensity = 0.0;
+    }
+
+    const keys: Array<'schaan-hq' | 'hilti-trophy' | 'star-press'> = [
+      'schaan-hq',
+      'hilti-trophy',
+      'star-press',
+    ];
+    for (const key of keys) {
+      const mats = this.waypointGlbMats.get(key) ?? [];
+      const isSelected = key === waypointId;
+      for (const mat of mats) {
+        const base = this.glbMatBaseEmissive.get(mat);
+        if (isSelected) {
+          mat.emissive.setHex(key === 'schaan-hq' ? 0xdc2626 : 0xffd700);
+          mat.emissiveIntensity = 1.05;
+        } else if (base) {
+          mat.emissive.setHex(base.hex);
+          mat.emissiveIntensity = base.intensity;
+        }
+      }
+    }
   }
 
   public triggerBeaconCallback(): void {
@@ -561,18 +670,106 @@ export class Act4Summit {
 
   public update(delta: number, isReducedMotion: boolean = false): void {
     const clampedDelta = Math.min(delta, 0.1);
-    if (!isReducedMotion) {
-      if (!this.isGlbLoaded) {
-        this.goldenTrophyGroup.rotation.y += clampedDelta * 0.4;
-        this.summitHalo.rotation.z += clampedDelta * 0.6;
-      }
-      this.schaanPrismMesh.rotation.y += clampedDelta * 0.55;
-      this.schaanPrismMesh.rotation.x += clampedDelta * 0.25;
-      this.trophyRingOuter.rotation.z += clampedDelta * 0.48;
-      this.trophyRingInner.rotation.z -= clampedDelta * 0.62;
-    } else {
-      this.schaanPrismMesh.rotation.set(0.18, 0.45, 0.0);
+    if (this.summitPulseRemaining > 0) {
+      this.summitPulseRemaining = Math.max(0, this.summitPulseRemaining - clampedDelta);
     }
+
+    const pulseEnv =
+      this.summitPulseRemaining > 0
+        ? Math.sin((this.summitPulseRemaining / this.summitPulseDuration) * Math.PI)
+        : 0;
+    const isHoverSchaan = this.hoveredPropId === 'schaan-hq';
+    const isHoverTrophy =
+      this.hoveredPropId === 'hilti-trophy' || this.hoveredPropId === 'summit-beacon';
+    const isHoverPress = this.hoveredPropId === 'star-press';
+
+    const targetSchaanScale = (this.selectedWaypointId === 'schaan-hq' ? 1.08 : 1.0) + (isHoverSchaan ? 0.05 : 0);
+    const targetTrophyScale =
+      (this.selectedWaypointId === 'hilti-trophy' ? 1.08 : 1.0) +
+      (isHoverTrophy ? 0.05 : 0) +
+      pulseEnv * 0.16;
+    const targetVRingOpacity = Math.min(
+      1.0,
+      (this.selectedWaypointId === 'hilti-trophy' ? 0.92 : 0.70) +
+        (isHoverTrophy ? 0.15 : 0) +
+        pulseEnv * 0.30
+    );
+    const targetSchaanEmissive = (this.selectedWaypointId === 'schaan-hq' ? 0.85 : 0.65) + (isHoverSchaan ? 0.28 : 0);
+    const targetPressEmissive = (this.selectedWaypointId === 'star-press' ? 0.22 : 0.0) + (isHoverPress ? 0.18 : 0);
+
+    if (this.summitPulseRemaining > 0) {
+      this.summitBeaconLight.intensity = 3.5 + 2.0 * pulseEnv;
+    } else if (isHoverTrophy) {
+      this.summitBeaconLight.intensity = Math.max(this.summitBeaconLight.intensity, 1.85);
+    }
+
+    const waypointHoverStates: Array<readonly ['schaan-hq' | 'hilti-trophy' | 'star-press', boolean]> = [
+      ['schaan-hq', isHoverSchaan],
+      ['hilti-trophy', isHoverTrophy],
+      ['star-press', isHoverPress],
+    ];
+    for (const [wId, isHov] of waypointHoverStates) {
+      const mats = this.waypointGlbMats.get(wId) ?? [];
+      const isSel = this.selectedWaypointId === wId;
+      for (const mat of mats) {
+        const base = this.glbMatBaseEmissive.get(mat);
+        const baseIntensity = base?.intensity ?? 0.1;
+        const pulseAdd = wId === 'hilti-trophy' ? pulseEnv * 1.15 : 0;
+        const targetIntensity = (isSel ? 1.05 : baseIntensity) + (isHov ? 0.40 : 0) + pulseAdd;
+        if (isSel || isHov || pulseAdd > 0) {
+          mat.emissive.setHex(wId === 'schaan-hq' ? 0xdc2626 : 0xffd700);
+        } else if (base) {
+          mat.emissive.setHex(base.hex);
+        }
+        mat.emissiveIntensity = isReducedMotion
+          ? targetIntensity
+          : THREE.MathUtils.damp(mat.emissiveIntensity, targetIntensity, 10.0, clampedDelta);
+      }
+    }
+
+    if (isReducedMotion) {
+      this.schaanHoloGroup.scale.setScalar(targetSchaanScale);
+      this.trophyCrownGroup.scale.setScalar(targetTrophyScale);
+      this.vRingMat.opacity = targetVRingOpacity;
+      this.schaanScreenMat.emissiveIntensity = targetSchaanEmissive;
+      this.starPressPaperMat.emissive.setHex(targetPressEmissive > 0 ? 0xffe4b5 : 0x000000);
+      this.starPressPaperMat.emissiveIntensity = targetPressEmissive;
+      this.schaanPrismMesh.rotation.set(0.18, 0.45, 0.0);
+      return;
+    }
+
+    const ns = THREE.MathUtils.damp(this.schaanHoloGroup.scale.x, targetSchaanScale, 10.0, clampedDelta);
+    this.schaanHoloGroup.scale.setScalar(ns);
+    const nt = THREE.MathUtils.damp(this.trophyCrownGroup.scale.x, targetTrophyScale, 10.0, clampedDelta);
+    this.trophyCrownGroup.scale.setScalar(nt);
+    this.vRingMat.opacity = THREE.MathUtils.damp(this.vRingMat.opacity, targetVRingOpacity, 10.0, clampedDelta);
+    this.schaanScreenMat.emissiveIntensity = THREE.MathUtils.damp(
+      this.schaanScreenMat.emissiveIntensity,
+      targetSchaanEmissive,
+      10.0,
+      clampedDelta
+    );
+    if (targetPressEmissive > 0) {
+      this.starPressPaperMat.emissive.setHex(0xffe4b5);
+    }
+    this.starPressPaperMat.emissiveIntensity = THREE.MathUtils.damp(
+      this.starPressPaperMat.emissiveIntensity,
+      targetPressEmissive,
+      10.0,
+      clampedDelta
+    );
+    if (!this.isGlbLoaded) {
+      const auroraMat = this.auroraBeamMesh.material as THREE.MeshBasicMaterial;
+      const targetAuroraOpacity =
+        (this.selectedWaypointId === 'hilti-trophy' ? 0.35 : 0.14) + pulseEnv * 0.25;
+      auroraMat.opacity = THREE.MathUtils.damp(auroraMat.opacity, targetAuroraOpacity, 8.0, clampedDelta);
+      this.goldenTrophyGroup.rotation.y += clampedDelta * 0.4;
+      this.summitHalo.rotation.z += clampedDelta * 0.6;
+    }
+    this.schaanPrismMesh.rotation.y += clampedDelta * 0.55;
+    this.schaanPrismMesh.rotation.x += clampedDelta * 0.25;
+    this.trophyRingOuter.rotation.z += clampedDelta * (0.48 + pulseEnv * 0.85);
+    this.trophyRingInner.rotation.z -= clampedDelta * (0.62 + pulseEnv * 0.85);
   }
 
   public dispose(): void {
@@ -582,6 +779,11 @@ export class Act4Summit {
     for (const geo of this.disposableGeos) {
       geo.dispose();
     }
+    for (const mat of this.clonedGlbMats) {
+      mat.dispose();
+    }
+    this.clonedGlbMats = [];
+    this.waypointGlbMats.clear();
     this.disposableGeos = [];
     if (this.starCanvasTexture) {
       this.starCanvasTexture.dispose();

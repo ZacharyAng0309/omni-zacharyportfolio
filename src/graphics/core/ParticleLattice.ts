@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CinemaSetsBuilder } from '../sets/CinemaSetsBuilder';
 import { createCinemaSkyDome, type CinemaSkyController } from '../shaders/CinemaSkyShader';
-import { isBackdropGroupVisible } from './stationProgress';
+import { getCanonicalStationProgress, isBackdropGroupVisible } from './stationProgress';
 
 export interface ParticleLatticeOptions {
   scene: THREE.Scene;
@@ -41,11 +41,31 @@ export class ParticleLattice {
 
   // 2. Persistent 30,000-particle GPU-Accelerated Perimeter Stardust Lattice
   private persistentLattice!: THREE.InstancedMesh;
+  private persistentLatticeMat: THREE.MeshBasicMaterial | null = null;
   private persistentCount: number = 30000;
   private persistentInitialPositions: Float32Array;
   private persistentVelocities: Float32Array;
   private persistentPhases: Float32Array;
   private latticeTime: number = 0;
+
+  // 2b. Act 2–6 Foreground Atmospheric Depth Motes (placed here before Act5Frontier so final scene InstancedMesh remains 96-node ConstellationSwarm)
+  private ambientMotes!: THREE.InstancedMesh;
+  private ambientMotesMat: THREE.MeshBasicMaterial | null = null;
+  private ambientMotesCount: number = 200;
+  private ambientMoteBase: Float32Array = new Float32Array(200 * 3);
+  private ambientMotePhases: Float32Array = new Float32Array(200);
+  private ambientMoteScales: Float32Array = new Float32Array(200);
+  private static readonly LATTICE_ACT_COLORS = [
+    0xe5d3b3,
+    0xdba052,
+    0x38bdf8,
+    0xffcf6d,
+    0xf97316,
+    0x5eead4,
+  ] as const satisfies readonly number[];
+  private latticeColorA: THREE.Color = new THREE.Color(0xe5d3b3);
+  private latticeColorB: THREE.Color = new THREE.Color(0xe5d3b3);
+  private latticeWarpWhite: THREE.Color = new THREE.Color(0xffffff);
 
   // 3. Luminous Spatial Light-Bridge connecting the 6 Diorama Islands (Z = +5.10 to -94.20)
   private spatialLightBridge!: THREE.Group;
@@ -88,6 +108,7 @@ export class ParticleLattice {
     this.persistentVelocities = new Float32Array(this.persistentCount * 3);
     this.persistentPhases = new Float32Array(this.persistentCount);
     this.initPersistentLattice();
+    this.initAmbientActMotes();
 
     // 3. Initialize Luminous Spatial Light-Bridge connecting Acts 1-6
     this.initSpatialLightBridge();
@@ -154,6 +175,7 @@ export class ParticleLattice {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+    this.persistentLatticeMat = mat;
 
     this.persistentLattice = new THREE.InstancedMesh(geo, mat, this.persistentCount);
     this.persistentLattice.name = 'PersistentParticleLattice';
@@ -191,6 +213,53 @@ export class ParticleLattice {
 
     this.persistentLattice.instanceMatrix.needsUpdate = true;
     this.scene.add(this.persistentLattice);
+  }
+
+  /**
+   * Constructs subtle peripheral atmospheric motes for Acts 2-6 outside the central avatar silhouette.
+   */
+  private initAmbientActMotes(): void {
+    const geo = new THREE.OctahedronGeometry(0.014, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xe5d3b3,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.ambientMotesMat = mat;
+    this.ambientMotes = new THREE.InstancedMesh(geo, mat, this.ambientMotesCount);
+    this.ambientMotes.name = 'AmbientActMotes';
+    this.ambientMotes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.ambientMotes.visible = false;
+
+    const dummy = this.dummyObj;
+    const prng = createPRNG(0x9001);
+    const motesPerAct = 40;
+    for (let i = 0; i < this.ambientMotesCount; i++) {
+      const actIdx = 1 + Math.min(4, Math.floor(i / motesPerAct));
+      const center = ParticleLattice.ATTRACTOR_CENTERS[actIdx]!;
+      const side = i % 2 === 0 ? 1 : -1;
+      const x = center.x + side * (1.35 + prng() * 2.25);
+      const y = center.y - 0.95 + prng() * 2.85;
+      const z = center.z + (prng() - 0.5) * 6.8;
+      const scale = 0.65 + prng() * 0.75;
+
+      this.ambientMoteBase[i * 3 + 0] = x;
+      this.ambientMoteBase[i * 3 + 1] = y;
+      this.ambientMoteBase[i * 3 + 2] = z;
+      this.ambientMotePhases[i] = prng() * Math.PI * 2;
+      this.ambientMoteScales[i] = scale;
+
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      this.ambientMotes.setMatrixAt(i, dummy.matrix);
+    }
+
+    this.ambientMotes.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.ambientMotes);
   }
 
   /**
@@ -340,6 +409,10 @@ export class ParticleLattice {
     return this.persistentLattice;
   }
 
+  public getAmbientMotes(): THREE.InstancedMesh {
+    return this.ambientMotes;
+  }
+
   public getWarpFactor(): number {
     return this.warpSmoothed;
   }
@@ -408,14 +481,18 @@ export class ParticleLattice {
       }
     }
 
+    const { stIdx, w, camProgress } = getCanonicalStationProgress(scrollProgress);
+    const actIdx = Math.min(stIdx, 4);
+    const actAlpha = stIdx >= 5 ? 1.0 : w;
+
     // 1. Update 1,200 Kinetic Wave Field
     if (this.kineticWaveField && !isReducedMotion) {
       this.waveTime += clampedDelta * 1.4;
       const waveFreq = 2.4;
       const waveSpeed = 1.8;
 
-      // In Act 1 hero (sp < 0.15), wave field is fully active; smoothly cross-fades out across acts
-      const waveFade = THREE.MathUtils.clamp(1.0 - scrollProgress * 5.0, 0.05, 1.0);
+      // In Act 1 hero (camProgress === 0 across dwell [0, 0.08]), wave field is fully active; fades smoothly across acts
+      const waveFade = THREE.MathUtils.clamp(1.0 - camProgress * 5.0, 0.05, 1.0);
       (this.kineticWaveField.material as THREE.MeshBasicMaterial).opacity = 0.24 * waveFade;
 
       for (let i = 0; i < 1200; i++) {
@@ -436,7 +513,49 @@ export class ParticleLattice {
       this.kineticWaveField.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. Update 30,000 Persistent Lattice with Morphing Dynamic Attractor Fields & Speed-Warp Filaments
+    // 2a. Act-Adaptive Color & Warp Opacity Modulation on PersistentParticleLattice
+    this.latticeColorA.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx]!);
+    this.latticeColorB.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx + 1]!);
+    this.latticeColorA.lerp(this.latticeColorB, actAlpha);
+
+    if (this.persistentLatticeMat) {
+      if (!isReducedMotion && this.warpSmoothed > 0.001) {
+        this.latticeColorA.lerp(this.latticeWarpWhite, this.warpSmoothed * 0.28);
+      }
+      this.persistentLatticeMat.color.copy(this.latticeColorA);
+      this.persistentLatticeMat.opacity = isReducedMotion ? 0.24 : 0.24 + this.warpSmoothed * 0.14;
+    }
+
+    // 2b. Act 2–6 Foreground Ambient Motes
+    if (this.ambientMotes && this.ambientMotesMat) {
+      const moteFade = THREE.MathUtils.smoothstep(camProgress * 5.0, 0.45, 1.0);
+      this.ambientMotes.visible = moteFade > 0.01;
+      this.ambientMotesMat.opacity = 0.26 * moteFade;
+      this.ambientMotesMat.color.copy(this.latticeColorA);
+
+      if (this.ambientMotes.visible) {
+        const tMote = isReducedMotion ? 0 : this.skyTime;
+        for (let i = 0; i < this.ambientMotesCount; i++) {
+          const bx = this.ambientMoteBase[i * 3 + 0]!;
+          const by = this.ambientMoteBase[i * 3 + 1]!;
+          const bz = this.ambientMoteBase[i * 3 + 2]!;
+          const phase = this.ambientMotePhases[i]!;
+          const baseScale = this.ambientMoteScales[i]!;
+          const driftY = isReducedMotion ? 0 : Math.sin(tMote * 0.75 + phase) * 0.14;
+          const driftX = isReducedMotion ? 0 : Math.cos(tMote * 0.45 + phase) * 0.08;
+          const shimmer = isReducedMotion ? 1.0 : 0.85 + Math.sin(tMote * 1.6 + phase) * 0.15;
+
+          dummy.position.set(bx + driftX, by + driftY, bz);
+          dummy.rotation.set(0, isReducedMotion ? 0 : tMote * 0.35 + phase, 0);
+          dummy.scale.setScalar(baseScale * shimmer);
+          dummy.updateMatrix();
+          this.ambientMotes.setMatrixAt(i, dummy.matrix);
+        }
+        this.ambientMotes.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // 2c. Update 30,000 Persistent Lattice with Morphing Dynamic Attractor Fields & Speed-Warp Filaments
     if (this.persistentLattice && !isReducedMotion) {
       this.latticeTime += clampedDelta * 0.75;
       const t = this.latticeTime;
@@ -444,15 +563,22 @@ export class ParticleLattice {
       const targetWarp = THREE.MathUtils.clamp(scrollVelocity * 1.4, 0, 1);
       this.warpSmoothed = THREE.MathUtils.damp(this.warpSmoothed, targetWarp, 12.0, clampedDelta);
 
+      if (this.persistentLatticeMat) {
+        this.latticeColorA.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx]!);
+        this.latticeColorB.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx + 1]!);
+        this.latticeColorA.lerp(this.latticeColorB, actAlpha);
+        if (this.warpSmoothed > 0.001) {
+          this.latticeColorA.lerp(this.latticeWarpWhite, this.warpSmoothed * 0.28);
+        }
+        this.persistentLatticeMat.color.copy(this.latticeColorA);
+        this.persistentLatticeMat.opacity = 0.24 + this.warpSmoothed * 0.14;
+      }
+
       // Smooth persistent lattice rotation and breathing
       this.persistentLattice.rotation.y = t * 0.03;
       this.persistentLattice.rotation.z = Math.sin(t * 0.02) * 0.05;
 
-      // 6-Act Dynamic Attractor Center Interpolation
-      const actProgress = scrollProgress * 5.0; // [0.0, 5.0] spanning Acts 1 through 6
-      const actIdx = Math.min(Math.floor(actProgress), 4);
-      const actAlpha = actProgress - actIdx;
-
+      // 6-Act Dynamic Attractor Center Interpolation (canonical station progression)
       const c1 = ParticleLattice.ATTRACTOR_CENTERS[actIdx]!;
       const c2 = ParticleLattice.ATTRACTOR_CENTERS[actIdx + 1]!;
       const currentAttractorX = THREE.MathUtils.lerp(c1.x, c2.x, actAlpha);
@@ -524,6 +650,10 @@ export class ParticleLattice {
 
     if (this.persistentLattice) {
       this.persistentLattice.rotation.set(0, 0, 0);
+      if (this.persistentLatticeMat) {
+        this.persistentLatticeMat.color.setHex(0xe5d3b3);
+        this.persistentLatticeMat.opacity = 0.24;
+      }
       for (let i = 0; i < this.persistentCount; i++) {
         dummy.position.set(
           this.persistentInitialPositions[i * 3 + 0]!,
@@ -537,6 +667,26 @@ export class ParticleLattice {
       }
       this.persistentLattice.instanceMatrix.needsUpdate = true;
     }
+
+    if (this.ambientMotes) {
+      this.ambientMotes.visible = false;
+      if (this.ambientMotesMat) {
+        this.ambientMotesMat.opacity = 0.0;
+        this.ambientMotesMat.color.setHex(0xe5d3b3);
+      }
+      for (let i = 0; i < this.ambientMotesCount; i++) {
+        dummy.position.set(
+          this.ambientMoteBase[i * 3 + 0]!,
+          this.ambientMoteBase[i * 3 + 1]!,
+          this.ambientMoteBase[i * 3 + 2]!
+        );
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(this.ambientMoteScales[i] ?? 1.0);
+        dummy.updateMatrix();
+        this.ambientMotes.setMatrixAt(i, dummy.matrix);
+      }
+      this.ambientMotes.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public dispose(): void {
@@ -548,7 +698,14 @@ export class ParticleLattice {
     if (this.persistentLattice) {
       this.persistentLattice.geometry.dispose();
       (this.persistentLattice.material as THREE.Material).dispose();
+      this.persistentLatticeMat = null;
       this.scene.remove(this.persistentLattice);
+    }
+    if (this.ambientMotes) {
+      this.ambientMotes.geometry.dispose();
+      (this.ambientMotes.material as THREE.Material).dispose();
+      this.ambientMotesMat = null;
+      this.scene.remove(this.ambientMotes);
     }
     if (this.spatialLightBridge) {
       this.spatialLightBridge.traverse((obj) => {

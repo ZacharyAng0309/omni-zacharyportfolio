@@ -5,6 +5,7 @@ import {
   resolveAssetUrl,
 } from '../core/gltfLoader';
 import { assetUrl } from '../../utils/assetUrl';
+import type { InteractiveAct } from './ActBase';
 
 export interface Act2AcademyOptions {
   scene: THREE.Scene;
@@ -18,6 +19,7 @@ export interface AcademyVolumeMetadata {
   subtitle: string;
   detail: string;
   colorHex: number;
+  ringColorHex: number;
 }
 
 export const ACADEMY_VOLUMES: readonly AcademyVolumeMetadata[] = [
@@ -27,6 +29,7 @@ export const ACADEMY_VOLUMES: readonly AcademyVolumeMetadata[] = [
     subtitle: 'Distinction • 3.89 CGPA (2020–2022)',
     detail: 'Software Engineering & VC Honors List',
     colorHex: 0x1e3a8a,
+    ringColorHex: 0x38bdf8,
   },
   {
     id: 'vol-2',
@@ -34,6 +37,7 @@ export const ACADEMY_VOLUMES: readonly AcademyVolumeMetadata[] = [
     subtitle: 'JustSimple & MoneyMatch (2022–2023)',
     detail: 'E-Commerce Engineering & Fintech Scrum',
     colorHex: 0x14532d,
+    ringColorHex: 0x10b981,
   },
   {
     id: 'vol-3',
@@ -41,6 +45,7 @@ export const ACADEMY_VOLUMES: readonly AcademyVolumeMetadata[] = [
     subtitle: 'APU & Staffordshire BSc • 3.75 CGPA',
     detail: 'Business Information Systems Honours',
     colorHex: 0x831843,
+    ringColorHex: 0xfbbf24,
   },
   {
     id: 'vol-4',
@@ -48,6 +53,7 @@ export const ACADEMY_VOLUMES: readonly AcademyVolumeMetadata[] = [
     subtitle: 'Enterprise Business Analyst (2024–Now)',
     detail: 'Digital Wallet Super-App & C-Suite AI',
     colorHex: 0x312e81,
+    ringColorHex: 0x818cf8,
   },
 ];
 
@@ -60,20 +66,27 @@ export const ACADEMY_VOLUMES: readonly AcademyVolumeMetadata[] = [
  * - 4 Interactive Pull-Out Milestone Volumes (Prop_Book_Vol1..4)
  * - Warm banker lamp & tome point light
  */
-export class Act2Academy {
+export class Act2Academy implements InteractiveAct {
   private academyGroup: THREE.Group;
   private bookshelfGroup: THREE.Group;
   private tomeMesh: THREE.Mesh;
+  private tomeTopMat!: THREE.MeshStandardMaterial;
   private tomeLight: THREE.PointLight;
   private tomeCanvas: HTMLCanvasElement | null = null;
   private tomeCanvasTexture: THREE.CanvasTexture | null = null;
   private interactiveVolumes: Map<string, THREE.Object3D> = new Map();
   private volumeMaterials: Map<string, THREE.MeshStandardMaterial> = new Map();
+  private clonedGlbMats: THREE.Material[] = [];
   private selectedVolumeId: string = 'vol-3';
+  private hoveredPropId: string | null = null;
   private fallbackMeshes: THREE.Mesh[] = [];
   private lecternCitationHolo: THREE.Group;
   private citationRingOuter: THREE.Mesh;
   private citationRingInner: THREE.Mesh;
+  private citationRingMat!: THREE.MeshBasicMaterial;
+  private citationConeMat!: THREE.MeshBasicMaterial;
+  private targetRingColor: THREE.Color = new THREE.Color(0xfbbf24);
+  private citationPulseRemaining: number = 0;
   private disposableGeos: THREE.BufferGeometry[] = [];
   private studioEnvMap: THREE.Texture | null = null;
   private hasRequestedLoad: boolean = false;
@@ -154,6 +167,7 @@ export class Act2Academy {
       roughness: 0.92,
       metalness: 0.02,
     });
+    this.tomeTopMat = tomeMat;
     const pageEdgeMat = new THREE.MeshStandardMaterial({
       color: 0xd4c29a,
       roughness: 0.85,
@@ -255,13 +269,14 @@ export class Act2Academy {
 
     const coneGeo = new THREE.ConeGeometry(0.30, 0.36, 24, 1, true);
     const coneMat = new THREE.MeshBasicMaterial({
-      color: 0xffe4a0,
+      color: 0xfbbf24,
       transparent: true,
       opacity: 0.14,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    this.citationConeMat = coneMat;
     const readingCone = new THREE.Mesh(coneGeo, coneMat);
     readingCone.name = 'LecternReadingCone';
     readingCone.position.set(0.0, 0.02, 0.0);
@@ -273,6 +288,7 @@ export class Act2Academy {
       transparent: true,
       opacity: 0.62,
     });
+    this.citationRingMat = citationRingMat;
     this.disposableGeos.push(coneGeo, ringOuterGeo, ringInnerGeo);
 
     this.citationRingOuter = new THREE.Mesh(ringOuterGeo, citationRingMat);
@@ -379,9 +395,20 @@ export class Act2Academy {
                 }
               });
               if (coverMat) {
-                const stdMat = coverMat as THREE.MeshStandardMaterial;
-                stdMat.emissive.setHex(0x4a3520);
-                this.volumeMaterials.set(volId, stdMat);
+                const rawStdMat = coverMat as THREE.MeshStandardMaterial;
+                const clonedMat = rawStdMat.clone();
+                this.clonedGlbMats.push(clonedMat);
+                clonedMat.emissive.setHex(0x4a3520);
+                bookObj.traverse((sub) => {
+                  if (!(sub as THREE.Mesh).isMesh) return;
+                  const mesh = sub as THREE.Mesh;
+                  if (Array.isArray(mesh.material)) {
+                    mesh.material = mesh.material.map((m) => (m === rawStdMat ? clonedMat : m));
+                  } else if (mesh.material === rawStdMat) {
+                    mesh.material = clonedMat;
+                  }
+                });
+                this.volumeMaterials.set(volId, clonedMat);
               }
               this.interactiveVolumes.set(volId, bookObj);
             }
@@ -480,10 +507,27 @@ export class Act2Academy {
   public selectVolume(volId: string): void {
     const found = ACADEMY_VOLUMES.find((v) => v.id === volId);
     if (!found) return;
+    this.targetRingColor.setHex(found.ringColorHex);
+    this.citationRingMat.color.copy(this.targetRingColor);
+    this.citationConeMat.color.copy(this.targetRingColor);
     if (this.selectedVolumeId !== found.id) {
       this.selectedVolumeId = found.id;
       this.redrawTomeCanvas(found);
     }
+  }
+
+  public cycleVolume(): string {
+    const curIdx = ACADEMY_VOLUMES.findIndex((v) => v.id === this.selectedVolumeId);
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % ACADEMY_VOLUMES.length : 0;
+    const nextVol = ACADEMY_VOLUMES[nextIdx] ?? ACADEMY_VOLUMES[0]!;
+    this.selectVolume(nextVol.id);
+    this.citationPulseRemaining = 1.6;
+    return this.selectedVolumeId;
+  }
+
+  public setHoveredProp(subTargetId: string | null): void {
+    if (this.hoveredPropId === subTargetId) return;
+    this.hoveredPropId = subTargetId;
   }
 
   public getSelectedVolumeId(): string {
@@ -497,22 +541,27 @@ export class Act2Academy {
   public getAcademyGroup(): THREE.Group { return this.academyGroup; }
   public getBookshelfGroup(): THREE.Group { return this.bookshelfGroup; }
   public getTomeLight(): THREE.PointLight { return this.tomeLight; }
+  public isModelLoaded(): boolean { return this.isGlbLoaded; }
 
   public update(delta: number, isReducedMotion: boolean = false): void {
     const clampedDelta = Math.min(delta, 0.1);
+    if (this.citationPulseRemaining > 0) {
+      this.citationPulseRemaining = Math.max(0, this.citationPulseRemaining - clampedDelta);
+    }
 
     // Animate pull-out milestone volumes on the bookshelf
     this.interactiveVolumes.forEach((bookMesh, id) => {
       const isSelected = id === this.selectedVolumeId;
+      const isHovered = id === this.hoveredPropId;
       const baseY = (bookMesh.userData.baseY as number) ?? bookMesh.position.y;
       const baseZ = (bookMesh.userData.baseZ as number) ?? 0.02;
-      const targetZ = isSelected ? baseZ + 0.18 : baseZ;
+      const targetZ = baseZ + (isSelected ? 0.18 : 0.0) + (isHovered ? 0.04 : 0.0);
       const targetY = isSelected ? baseY + 0.04 : baseY;
       const rawMat = (bookMesh as THREE.Mesh).material;
       const mat =
         this.volumeMaterials.get(id) ??
         ((Array.isArray(rawMat) ? rawMat[0] : rawMat) as THREE.MeshStandardMaterial | undefined);
-      const targetEmissive = isSelected ? 0.65 : 0.12;
+      const targetEmissive = (isSelected ? 0.65 : 0.12) + (isHovered ? 0.38 : 0.0);
 
       if (isReducedMotion) {
         bookMesh.position.z = targetZ;
@@ -527,16 +576,42 @@ export class Act2Academy {
       }
     });
 
+    const isHoverVol3 = this.hoveredPropId === 'vol-3';
+    const isPulsing = this.citationPulseRemaining > 0;
+    const targetRingOpacity = isPulsing ? 0.94 : isHoverVol3 ? 0.88 : 0.62;
+    const targetTomeEmissive = isHoverVol3 ? 0.72 : 0.42;
+
     if (isReducedMotion) {
+      this.citationRingMat.color.copy(this.targetRingColor);
+      this.citationConeMat.color.copy(this.targetRingColor);
+      this.citationRingMat.opacity = targetRingOpacity;
+      this.tomeTopMat.emissiveIntensity = targetTomeEmissive;
       this.tomeLight.intensity = 1.15;
       this.citationRingOuter.rotation.z = 0.22;
       this.citationRingInner.rotation.z = -0.22;
       return;
     }
-    if (!this.isGlbLoaded) {
-      this.citationRingOuter.rotation.z += clampedDelta * 0.42;
-      this.citationRingInner.rotation.z -= clampedDelta * 0.58;
-    }
+
+    this.citationRingMat.color.lerp(this.targetRingColor, Math.min(1, clampedDelta * 8.0));
+    this.citationConeMat.color.lerp(this.targetRingColor, Math.min(1, clampedDelta * 8.0));
+    this.citationRingMat.opacity = THREE.MathUtils.damp(
+      this.citationRingMat.opacity,
+      targetRingOpacity,
+      10.0,
+      clampedDelta
+    );
+    this.tomeTopMat.emissiveIntensity = THREE.MathUtils.damp(
+      this.tomeTopMat.emissiveIntensity,
+      targetTomeEmissive,
+      10.0,
+      clampedDelta
+    );
+
+    // Keep citation rings rotating smoothly even when GLB lectern is loaded
+    const rotMult = isPulsing ? 1.85 : isHoverVol3 ? 1.45 : 1.0;
+    this.citationRingOuter.rotation.z += clampedDelta * 0.42 * rotMult;
+    this.citationRingInner.rotation.z -= clampedDelta * 0.58 * rotMult;
+
     // Subtle breathing flicker on academic study lamp with clamped delta
     const targetIntensity = 1.15 + Math.sin(Date.now() * 0.003) * 0.08;
     this.tomeLight.intensity += (targetIntensity - this.tomeLight.intensity) * clampedDelta * 5.0;
@@ -548,6 +623,10 @@ export class Act2Academy {
     for (const geo of this.disposableGeos) {
       geo.dispose();
     }
+    for (const mat of this.clonedGlbMats) {
+      mat.dispose();
+    }
+    this.clonedGlbMats = [];
     this.disposableGeos = [];
     if (this.tomeCanvasTexture) {
       this.tomeCanvasTexture.dispose();

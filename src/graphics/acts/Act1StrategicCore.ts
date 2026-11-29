@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createGltfLoader, resolveAssetUrl } from '../core/gltfLoader';
 import { assetUrl } from '../../utils/assetUrl';
+import type { InteractiveAct } from './ActBase';
 
 export interface Act1StrategicCoreOptions {
   avatarRig: THREE.Group;
@@ -18,7 +19,7 @@ export interface Act1StrategicCoreOptions {
  * - 96 Instanced glowing data nodes (ISO-20022 Financial Network)
  * - Drag rotation inertia and explode_strata dynamics
  */
-export class Act1StrategicCore {
+export class Act1StrategicCore implements InteractiveAct {
   private avatarRig: THREE.Group;
   private personaBodyGroup: THREE.Group;
   private enterpriseEngineGroup: THREE.Group;
@@ -80,9 +81,23 @@ export class Act1StrategicCore {
   };
   private atelierAnimTime: number = 0;
   private coreFocusBoost: boolean = false;
+  private hoveredPropId: string | null = null;
   private studioEnvMap: THREE.Texture | null = null;
   private filamentGlowMats: THREE.MeshStandardMaterial[] = [];
   private dossierMetallicMats: THREE.MeshStandardMaterial[] = [];
+  private dossierBrassMat!: THREE.MeshStandardMaterial;
+  private dHaloMat!: THREE.MeshBasicMaterial;
+  private shieldGlassMat!: THREE.MeshPhysicalMaterial;
+  private rimSpecularMat!: THREE.MeshBasicMaterial;
+  private latticeMat!: THREE.MeshPhysicalMaterial;
+  private nucleusMat!: THREE.MeshStandardMaterial;
+  private clonedGlbMats: THREE.Material[] = [];
+  private glbHoverMats: Record<'strategy-table' | 'optical-core' | 'executive-dossier', THREE.MeshStandardMaterial[]> = {
+    'strategy-table': [],
+    'optical-core': [],
+    'executive-dossier': [],
+  };
+  private glbMatBaseEmissive: WeakMap<THREE.Material, number> = new WeakMap();
   private executiveDossierGroup: THREE.Group | null = null;
   private executiveDossierHalo: THREE.Mesh | null = null;
   private executiveDossierTex: THREE.CanvasTexture | null = null;
@@ -211,6 +226,7 @@ export class Act1StrategicCore {
       transparent: true,
       opacity: 0.88,
     });
+    this.shieldGlassMat = shieldGlassMat;
     const outerShieldRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.045, 32, 96), shieldGlassMat);
     outerShieldRing.name = 'ShieldOuterTorus';
     outerShieldRing.castShadow = true;
@@ -224,6 +240,7 @@ export class Act1StrategicCore {
     this.engineTier1.add(innerShieldRing);
 
     const rimSpecularMat = new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.75 });
+    this.rimSpecularMat = rimSpecularMat;
     const specularRim = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.007, 16, 96), rimSpecularMat);
     specularRim.name = 'ShieldSpecularRim';
     this.engineTier1.add(specularRim);
@@ -324,6 +341,7 @@ export class Act1StrategicCore {
       transparent: true,
       opacity: 0.85,
     });
+    this.latticeMat = latticeMat;
     this.neuralCoreLattice = new THREE.Mesh(latticeGeo, latticeMat);
     this.neuralCoreLattice.name = 'NeuralCoreLattice';
     this.engineTier3.add(this.neuralCoreLattice);
@@ -336,10 +354,24 @@ export class Act1StrategicCore {
       roughness: 0.15,
       metalness: 0.85,
     });
+    this.nucleusMat = nucleusMat;
     this.neuralCoreInner = new THREE.Mesh(nucleusGeo, nucleusMat);
     this.neuralCoreInner.name = 'NeuralCoreNucleus';
     this.engineTier3.add(this.neuralCoreInner);
     this.enterpriseEngineGroup.add(this.engineTier3);
+
+    // Tag procedural fallback engine tiers for consistent hover/raycast parity
+    const tableTag = { type: 'subTargetProp', actIndex: 0, subTargetId: 'strategy-table' };
+    this.engineTier1.traverse((obj) => {
+      obj.userData = { ...tableTag };
+    });
+    this.engineTier2.traverse((obj) => {
+      obj.userData = { ...tableTag };
+    });
+    const coreTag = { type: 'subTargetProp', actIndex: 0, subTargetId: 'optical-core' };
+    this.engineTier3.traverse((obj) => {
+      obj.userData = { ...coreTag };
+    });
 
     // 8. Executive Strategy Studio Props
     this.studioGroup = new THREE.Group();
@@ -405,10 +437,10 @@ export class Act1StrategicCore {
 
     this.studioGroup.add(this.executiveChair);
 
-    // Blueprint Explode Architectural CAD Guide Rods & Tier Locator Rings aligned to (-1.07, -0.21, -0.12)
+    // Blueprint Explode Architectural CAD Guide Rods & Tier Locator Rings aligned to (-1.29, -0.21, -0.12)
     this.blueprintGuidesGroup = new THREE.Group();
     this.blueprintGuidesGroup.name = 'BlueprintExplodeGuides';
-    this.blueprintGuidesGroup.position.set(-1.07, -0.21, -0.12);
+    this.blueprintGuidesGroup.position.set(-1.29, -0.21, -0.12);
     this.blueprintGuidesGroup.visible = false;
 
     this.blueprintGuideMat = new THREE.MeshBasicMaterial({
@@ -482,6 +514,7 @@ export class Act1StrategicCore {
       envMap: this.studioEnvMap,
       envMapIntensity: 1.25,
     });
+    this.dossierBrassMat = dossierBrassMat;
     this.dossierMetallicMats.push(dossierDarkTiMat, dossierNaturalTiMat, dossierBrassMat);
 
     const dPlinthGeo = new THREE.CylinderGeometry(0.24, 0.27, 0.06, 8);
@@ -614,6 +647,7 @@ export class Act1StrategicCore {
       transparent: true,
       opacity: 0.52,
     });
+    this.dHaloMat = dHaloMat;
     const dHalo = new THREE.Mesh(dHaloGeo, dHaloMat);
     dHalo.name = 'ExecutiveDossierHalo';
     dHalo.rotation.x = Math.PI / 2;
@@ -679,6 +713,42 @@ export class Act1StrategicCore {
     this.coreFocusBoost = active;
   }
 
+  public setHoveredProp(subTargetId: string | null): void {
+    if (this.hoveredPropId === subTargetId) return;
+    this.hoveredPropId = subTargetId;
+  }
+
+  private cloneInteractivePropMaterials(
+    propObj: THREE.Object3D,
+    targetKey: 'strategy-table' | 'optical-core' | 'executive-dossier'
+  ): void {
+    const bucket = this.glbHoverMats[targetKey];
+    const clonedForObj = new Map<THREE.Material, THREE.Material>();
+    propObj.traverse((sub) => {
+      if (!(sub as THREE.Mesh).isMesh) return;
+      const mesh = sub as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((m) => {
+        if (!m || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) return m;
+        if (!/Mat_Act1_WarmCove|Mat_Act1_ChampagneBrass/i.test(m.name || '')) return m;
+        const cached = clonedForObj.get(m);
+        if (cached) return cached;
+        const cloned = (m as THREE.MeshStandardMaterial).clone();
+        clonedForObj.set(m, cloned);
+        this.clonedGlbMats.push(cloned);
+        this.glbMatBaseEmissive.set(
+          cloned,
+          /Mat_Act1_WarmCove/i.test(cloned.name || '') ? 1.65 : cloned.emissiveIntensity
+        );
+        if (!bucket.includes(cloned)) {
+          bucket.push(cloned);
+        }
+        return cloned;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : (nextMats[0] ?? mesh.material);
+    });
+  }
+
   private applyAtelierPbrToRoot(root: THREE.Object3D): void {
     this.filamentGlowMats = [];
     root.traverse((child) => {
@@ -711,6 +781,11 @@ export class Act1StrategicCore {
           });
           mat.dispose();
           mesh.castShadow = false;
+          this.clonedGlbMats.push(physMat);
+          this.glbMatBaseEmissive.set(physMat, physMat.emissiveIntensity);
+          if (!this.glbHoverMats['optical-core'].includes(physMat)) {
+            this.glbHoverMats['optical-core'].push(physMat);
+          }
           return physMat;
         }
         const stdMat = mat as THREE.MeshStandardMaterial;
@@ -741,7 +816,7 @@ export class Act1StrategicCore {
         (gltf) => {
           const root = gltf.scene;
           root.name = 'Act1StudioGLB';
-          root.position.set(-0.52, -1.45, -0.02);
+          root.position.set(-0.60, -1.45, -0.02);
           this.studioGlbRoot = root;
 
           // Hide legacy placeholder primitives and procedural sci-fi gyro clutter once architectural Blender GLB kit is mounted
@@ -783,6 +858,7 @@ export class Act1StrategicCore {
               child.traverse((sub) => {
                 sub.userData = { ...tag };
               });
+              this.cloneInteractivePropMaterials(child, 'strategy-table');
             } else if (
               child.name === 'SM_Core_Nucleus' ||
               child.name === 'SM_Core_Filament' ||
@@ -796,6 +872,9 @@ export class Act1StrategicCore {
               child.traverse((sub) => {
                 sub.userData = { ...tag };
               });
+              if (child.name === 'SM_Core_Filament' || child.name.startsWith('SM_Gyro_Gimbal')) {
+                this.cloneInteractivePropMaterials(child, 'optical-core');
+              }
             } else if (
               child.name === 'SM_Island_Act1' ||
               child.name === 'SM_Atelier_Pedestal'
@@ -808,6 +887,9 @@ export class Act1StrategicCore {
               child.traverse((sub) => {
                 sub.userData = { ...tag };
               });
+              if (child.name === 'SM_Atelier_Pedestal') {
+                this.cloneInteractivePropMaterials(child, 'executive-dossier');
+              }
             }
           });
 
@@ -821,11 +903,15 @@ export class Act1StrategicCore {
           const gimbalOuter = root.getObjectByName('SM_Gyro_Gimbal_Outer') ?? null;
           const gimbalInner = root.getObjectByName('SM_Gyro_Gimbal_Inner') ?? null;
 
-          // Group all floating orbital/tier pieces around their true local axis (-0.55, 0, -0.10)
-          // so interactive drag orbital rotation stays coaxial above SM_Atelier_Pedestal
+          // Group all floating orbital/tier pieces coaxially above SM_Atelier_Pedestal at (-0.69, 0, -0.10)
+          // so the 3-Strata AI Core stays visually balanced while giving companion right-arm gestures clean air clearance
+          const pedestal = root.getObjectByName('SM_Atelier_Pedestal') ?? null;
+          if (pedestal) {
+            pedestal.position.x = -0.69;
+          }
           const sculpturePivot = new THREE.Group();
           sculpturePivot.name = 'AtelierSculpturePivot';
-          sculpturePivot.position.set(-0.55, 0, -0.10);
+          sculpturePivot.position.set(-0.69, 0, -0.10);
           root.add(sculpturePivot);
           for (const part of [t1, t2, t3, coreNucleus, coreFilament, gimbalOuter, gimbalInner]) {
             if (!part) continue;
@@ -965,29 +1051,49 @@ export class Act1StrategicCore {
     const ex = this.currentExplodeFactor;
     const tAnim = this.atelierAnimTime;
     const bobOffset = isReducedMotion ? 0 : Math.sin(tAnim * 1.35) * 0.016;
+    const isHoverTable = this.hoveredPropId === 'strategy-table';
+    const isHoverCore =
+      this.hoveredPropId === 'optical-core' || this.hoveredPropId === 'spectacles';
+    const isHoverDossier = this.hoveredPropId === 'executive-dossier';
+
     if (this.glbBlueprintTiers.tier1) {
       this.glbBlueprintTiers.tier1.position.y =
         this.glbBlueprintTiers.baseY1 + ex * 0.32 + bobOffset * 0.5;
       this.glbBlueprintTiers.tier1.rotation.y = ex * 0.24;
+      const targetScale = isHoverTable ? 1.03 : 1.0;
+      const s = isReducedMotion
+        ? targetScale
+        : THREE.MathUtils.damp(this.glbBlueprintTiers.tier1.scale.x, targetScale, 10.0, clampedDelta);
+      this.glbBlueprintTiers.tier1.scale.setScalar(s);
     }
     if (this.glbBlueprintTiers.tier2) {
       this.glbBlueprintTiers.tier2.position.y =
         this.glbBlueprintTiers.baseY2 + ex * 0.01 + bobOffset * 0.35;
       this.glbBlueprintTiers.tier2.rotation.y = -ex * 0.18;
+      const targetScale = isHoverTable ? 1.03 : 1.0;
+      const s = isReducedMotion
+        ? targetScale
+        : THREE.MathUtils.damp(this.glbBlueprintTiers.tier2.scale.x, targetScale, 10.0, clampedDelta);
+      this.glbBlueprintTiers.tier2.scale.setScalar(s);
     }
     if (this.glbBlueprintTiers.tier3) {
       this.glbBlueprintTiers.tier3.position.y =
         this.glbBlueprintTiers.baseY3 - ex * 0.155 + bobOffset * 0.25;
       this.glbBlueprintTiers.tier3.rotation.y = ex * 0.12;
+      const targetScale = isHoverTable ? 1.03 : 1.0;
+      const s = isReducedMotion
+        ? targetScale
+        : THREE.MathUtils.damp(this.glbBlueprintTiers.tier3.scale.x, targetScale, 10.0, clampedDelta);
+      this.glbBlueprintTiers.tier3.scale.setScalar(s);
     }
     if (this.glbBlueprintTiers.coreNucleus) {
-      const nucScale = 1.0 + ex * 0.14 + (this.coreFocusBoost ? 0.06 : 0.0);
+      const nucScale = 1.0 + ex * 0.14 + (this.coreFocusBoost || isHoverCore ? 0.06 : 0.0);
       this.glbBlueprintTiers.coreNucleus.position.y = this.glbBlueprintTiers.baseYNucleus + bobOffset;
       this.glbBlueprintTiers.coreNucleus.scale.setScalar(nucScale);
       this.glbBlueprintTiers.coreNucleus.rotation.y = isReducedMotion ? 0.35 : tAnim * 0.22;
     }
     if (this.glbBlueprintTiers.coreFilament) {
-      const filScale = 1.0 + ex * 0.14 + (this.coreFocusBoost ? 0.08 : 0.0);
+      const filScale = 1.0 + ex * 0.14 + (this.coreFocusBoost || isHoverCore ? 0.08 : 0.0);
       this.glbBlueprintTiers.coreFilament.position.y = this.glbBlueprintTiers.baseYFilament + bobOffset;
       this.glbBlueprintTiers.coreFilament.scale.setScalar(filScale);
       this.glbBlueprintTiers.coreFilament.rotation.y = isReducedMotion ? -0.35 : -tAnim * 0.45;
@@ -1021,9 +1127,80 @@ export class Act1StrategicCore {
         this.executiveDossierHalo.rotation.z += clampedDelta * 0.48;
       }
     }
+    if (this.executiveDossierGroup) {
+      const targetDossierScale = isHoverDossier ? 1.04 : 1.0;
+      const ds = isReducedMotion
+        ? targetDossierScale
+        : THREE.MathUtils.damp(this.executiveDossierGroup.scale.x, targetDossierScale, 10.0, clampedDelta);
+      this.executiveDossierGroup.scale.setScalar(ds);
+    }
+    this.dHaloMat.opacity = isReducedMotion
+      ? isHoverDossier
+        ? 0.92
+        : 0.52
+      : THREE.MathUtils.damp(this.dHaloMat.opacity, isHoverDossier ? 0.92 : 0.52, 10.0, clampedDelta);
+    this.dossierBrassMat.emissiveIntensity = isReducedMotion
+      ? isHoverDossier
+        ? 0.85
+        : 0.25
+      : THREE.MathUtils.damp(
+          this.dossierBrassMat.emissiveIntensity,
+          isHoverDossier ? 0.85 : 0.25,
+          10.0,
+          clampedDelta
+        );
+
+    // Procedural fallback hover cues when GLB is not mounted
+    if (!this.studioGlbRoot) {
+      this.rimSpecularMat.opacity = isReducedMotion
+        ? isHoverTable
+          ? 0.98
+          : 0.75
+        : THREE.MathUtils.damp(this.rimSpecularMat.opacity, isHoverTable ? 0.98 : 0.75, 10.0, clampedDelta);
+      this.shieldGlassMat.opacity = isReducedMotion
+        ? isHoverTable
+          ? 0.96
+          : 0.88
+        : THREE.MathUtils.damp(this.shieldGlassMat.opacity, isHoverTable ? 0.96 : 0.88, 10.0, clampedDelta);
+      const targetCoreBoost = this.coreFocusBoost || isHoverCore;
+      this.latticeMat.emissiveIntensity = isReducedMotion
+        ? targetCoreBoost
+          ? 1.35
+          : 0.75
+        : THREE.MathUtils.damp(this.latticeMat.emissiveIntensity, targetCoreBoost ? 1.35 : 0.75, 10.0, clampedDelta);
+      this.nucleusMat.emissiveIntensity = isReducedMotion
+        ? targetCoreBoost
+          ? 2.85
+          : 2.2
+        : THREE.MathUtils.damp(this.nucleusMat.emissiveIntensity, targetCoreBoost ? 2.85 : 2.2, 10.0, clampedDelta);
+    }
+
+    // Cloned GLB per-prop hover emissive boost (never touches SM_Island_Act1)
+    const glbHoverEntries: Array<readonly ['strategy-table' | 'optical-core' | 'executive-dossier', boolean]> = [
+      ['strategy-table', isHoverTable],
+      ['optical-core', isHoverCore || this.coreFocusBoost],
+      ['executive-dossier', isHoverDossier],
+    ];
+    for (const [key, active] of glbHoverEntries) {
+      for (const mat of this.glbHoverMats[key]) {
+        const base = this.glbMatBaseEmissive.get(mat) ?? 0.25;
+        const isWarmCove = /Mat_Act1_WarmCove/i.test(mat.name || '');
+        const extra = active ? (key === 'optical-core' ? 0.55 : 0.48) : 0;
+        const targetGlow = (isWarmCove ? base + ex * 0.45 : base) + extra;
+        mat.emissiveIntensity = isReducedMotion
+          ? targetGlow
+          : THREE.MathUtils.damp(mat.emissiveIntensity, targetGlow, 8.0, clampedDelta);
+      }
+    }
+
     for (const mat of this.filamentGlowMats) {
-      const targetGlow = this.coreFocusBoost ? 2.45 : 1.65 + ex * 0.45;
-      mat.emissiveIntensity = THREE.MathUtils.damp(mat.emissiveIntensity, targetGlow, 6.0, clampedDelta);
+      if (this.glbHoverMats['optical-core'].includes(mat) || this.glbHoverMats['strategy-table'].includes(mat) || this.glbHoverMats['executive-dossier'].includes(mat)) {
+        continue;
+      }
+      const targetGlow = this.coreFocusBoost || isHoverCore ? 2.45 : 1.65 + ex * 0.45;
+      mat.emissiveIntensity = isReducedMotion
+        ? targetGlow
+        : THREE.MathUtils.damp(mat.emissiveIntensity, targetGlow, 6.0, clampedDelta);
     }
 
     if (this.blueprintGuidesGroup && this.blueprintGuideMat && this.blueprintTierRingMat) {
@@ -1115,6 +1292,15 @@ export class Act1StrategicCore {
   public dispose(): void {
     this.filamentGlowMats = [];
     this.dossierMetallicMats = [];
+    for (const mat of this.clonedGlbMats) {
+      mat.dispose();
+    }
+    this.clonedGlbMats = [];
+    this.glbHoverMats = {
+      'strategy-table': [],
+      'optical-core': [],
+      'executive-dossier': [],
+    };
     this.studioEnvMap = null;
     for (const geo of this.disposableGeos) {
       geo.dispose();

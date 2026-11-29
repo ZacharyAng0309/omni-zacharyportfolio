@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Film } from 'lucide-react';
 import { WHISPER_ACTS, formatSmpteTimecode } from '../data/whisperActs';
 import { scrollToProgressCinematic } from '../utils/cinematicScroll';
@@ -7,6 +7,7 @@ export interface CinemaTimelineHUDProps {
   scrollProgress: number;
   activeSection: string;
   isReducedMotion?: boolean;
+  cameraFovDeg?: number;
   onSelectChapter: (sectionId: string) => void;
   onScrubStart?: () => void;
   onScrubProgress?: (nextProgress: number) => void;
@@ -16,18 +17,35 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
   scrollProgress,
   activeSection,
   isReducedMotion = false,
+  cameraFovDeg,
   onSelectChapter,
   onScrubStart,
   onScrubProgress,
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
+  const keyboardRatioRef = useRef<number | null>(null);
+  const lastKeyboardSeekRef = useRef<number | null>(null);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+  const [isTrackFocused, setIsTrackFocused] = useState(false);
+  const [keyboardRatio, setKeyboardRatio] = useState<number | null>(null);
 
   const currentAct =
     WHISPER_ACTS.find((act) => act.sectionId === activeSection) ?? WHISPER_ACTS[0]!;
   const clampedProgress = Math.min(1, Math.max(0, scrollProgress));
   const timecode = formatSmpteTimecode(clampedProgress);
+
+  useEffect(() => {
+    if (
+      lastKeyboardSeekRef.current !== null &&
+      Math.abs(clampedProgress - lastKeyboardSeekRef.current) < 0.005
+    ) {
+      return;
+    }
+    keyboardRatioRef.current = null;
+    lastKeyboardSeekRef.current = null;
+    setKeyboardRatio(null);
+  }, [clampedProgress]);
 
   const seekRatio = useCallback(
     (ratio: number, smooth: boolean = false) => {
@@ -58,17 +76,36 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
 
   const handleTrackKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const baseRatio = keyboardRatioRef.current ?? clampedProgress;
       if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
         e.preventDefault();
-        seekRatio(clampedProgress + 0.05, false);
+        const nextRatio = Math.min(1, baseRatio + 0.05);
+        keyboardRatioRef.current = nextRatio;
+        lastKeyboardSeekRef.current = nextRatio;
+        setHoverRatio(null);
+        setKeyboardRatio(nextRatio);
+        seekRatio(nextRatio, false);
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
         e.preventDefault();
-        seekRatio(clampedProgress - 0.05, false);
+        const nextRatio = Math.max(0, baseRatio - 0.05);
+        keyboardRatioRef.current = nextRatio;
+        lastKeyboardSeekRef.current = nextRatio;
+        setHoverRatio(null);
+        setKeyboardRatio(nextRatio);
+        seekRatio(nextRatio, false);
       } else if (e.key === 'Home') {
         e.preventDefault();
+        keyboardRatioRef.current = 0;
+        lastKeyboardSeekRef.current = 0;
+        setHoverRatio(null);
+        setKeyboardRatio(0);
         seekRatio(0, true);
       } else if (e.key === 'End') {
         e.preventDefault();
+        keyboardRatioRef.current = 1;
+        lastKeyboardSeekRef.current = 1;
+        setHoverRatio(null);
+        setKeyboardRatio(1);
         seekRatio(1, true);
       }
     },
@@ -78,6 +115,9 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       isDraggingRef.current = true;
+      keyboardRatioRef.current = null;
+      lastKeyboardSeekRef.current = null;
+      setKeyboardRatio(null);
       try {
         e.currentTarget.setPointerCapture?.(e.pointerId);
       } catch {
@@ -120,11 +160,17 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
     }
   }, []);
 
-  const hoveredAct =
-    hoverRatio !== null
-      ? (WHISPER_ACTS[Math.min(WHISPER_ACTS.length - 1, Math.max(0, Math.round(hoverRatio * 5)))] ??
+  const previewRatio = hoverRatio ?? keyboardRatio ?? (isTrackFocused ? clampedProgress : null);
+  const previewAct =
+    previewRatio !== null
+      ? (WHISPER_ACTS[Math.min(WHISPER_ACTS.length - 1, Math.max(0, Math.round(previewRatio * 5)))] ??
         currentAct)
       : null;
+
+  const fovLabel =
+    typeof cameraFovDeg === 'number' && Number.isFinite(cameraFovDeg)
+      ? `FOV ${Math.round(cameraFovDeg)}° • WEBGL2`
+      : 'FOV 46MM • WEBGL2';
 
   return (
     <>
@@ -146,7 +192,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
           style={{ borderColor: `${currentAct.accentColor}40` }}
         />
         <span className="hidden min-[1440px]:inline absolute top-1 right-5 font-mono text-[8px] tracking-[0.22em] text-white/30 uppercase">
-          FOV 46MM • WEBGL2
+          {fovLabel}
         </span>
         <div
           className="absolute bottom-0 left-0 w-4 h-4 border-b border-l transition-colors duration-500"
@@ -165,7 +211,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
         data-peek-hide
         className="fixed top-[66px] inset-x-0 z-30 flex justify-center px-3 pointer-events-none select-none"
       >
-        <div className="pointer-events-auto w-full max-w-xl rounded-full bg-[#0a0908]/78 backdrop-blur-xl border border-white/12 px-3 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(0,0,0,0.6)] flex items-center gap-2.5 sm:gap-3">
+        <div className="pointer-events-auto w-full max-w-xl rounded-full bg-[#0a0908]/78 backdrop-blur-xl border border-white/12 px-2.5 sm:px-3 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(0,0,0,0.6)] flex items-center gap-2 sm:gap-3">
           {/* Left Micro-Slate */}
           <div className="flex items-center gap-1.5 text-[10px] font-mono tracking-wider shrink-0">
             <span
@@ -180,17 +226,19 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
 
           {/* Center Integrated Scrub Track & Tick Dots (Touch & Pointer Scrubbable) */}
           <div className="relative flex flex-1 items-center h-4 touch-none">
-            {/* Hover Timecode & Chapter Preview Slate Tooltip (anchored cleanly below the pill) */}
-            {hoverRatio !== null && hoveredAct && (
+            {/* Hover & Keyboard-Focus Timecode & Chapter Preview Slate Tooltip (anchored cleanly below the pill) */}
+            {previewRatio !== null && previewAct && (
               <div
                 aria-hidden="true"
                 data-testid="cinema-hover-preview"
                 className="pointer-events-none absolute top-[calc(100%+10px)] z-40 -translate-x-1/2 px-2 py-0.5 rounded bg-[#07090f]/95 border border-white/15 text-[9px] font-mono text-[#F4F0EA] whitespace-nowrap shadow-lg"
-                style={{ left: `${Math.min(92, Math.max(8, hoverRatio * 100))}%` }}
+                style={{ left: `${Math.min(92, Math.max(8, previewRatio * 100))}%` }}
               >
-                <span style={{ color: hoveredAct.accentColor }}>{hoveredAct.sceneSlate}</span>
+                <span style={{ color: previewAct.accentColor }}>{previewAct.sceneSlate}</span>
+                <span className="text-neutral-400 mx-1">·</span>
+                <span className="text-[#F4F0EA]">{previewAct.shortCutLabel}</span>
                 <span className="text-neutral-500 mx-1">•</span>
-                <span>{formatSmpteTimecode(hoverRatio)}</span>
+                <span>{formatSmpteTimecode(previewRatio)}</span>
               </div>
             )}
 
@@ -204,6 +252,15 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
               aria-valuetext={`${currentAct.sceneSlate} — ${currentAct.stageName} (${timecode})`}
               tabIndex={0}
               data-testid="cinema-timeline-track"
+              onFocus={() => setIsTrackFocused(true)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setIsTrackFocused(false);
+                  keyboardRatioRef.current = null;
+                  lastKeyboardSeekRef.current = null;
+                  setKeyboardRatio(null);
+                }
+              }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
@@ -257,7 +314,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
               </div>
             </div>
 
-            {/* 6 Sleek Chapter Tick Dots with 32x44px Mobile / 44x44px sm+ Accessible Touch Hitboxes Anchored Along the Track */}
+            {/* 6 Sleek Chapter Tick Dots with Non-Overlapping 24x44px Mobile / 44x44px sm+ Accessible Touch Hitboxes */}
             {WHISPER_ACTS.map((act) => {
               const isActive = act.sectionId === currentAct.sectionId;
               const pct = (act.actIndex / 5) * 100;
@@ -270,7 +327,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
                   aria-label={`Jump to Act 0${act.actIndex + 1} ${act.shortCutLabel}`}
                   onClick={() => onSelectChapter(act.sectionId)}
                   style={{ left: `${pct}%` }}
-                  className="group absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-8 h-11 sm:w-11 sm:h-11 flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
+                  className="group absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-6 h-11 sm:w-11 sm:h-11 flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
                 >
                   <span
                     aria-hidden="true"
@@ -278,7 +335,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
                       backgroundColor: isActive ? act.accentColor : 'rgba(22, 24, 32, 0.92)',
                       borderColor: isActive ? '#ffffff' : 'rgba(255, 255, 255, 0.35)',
                     }}
-                    className={`w-2.5 h-2.5 rounded-full border transition-transform ${
+                    className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border transition-transform ${
                       isActive
                         ? 'scale-125 shadow-[0_0_8px_rgba(255,255,255,0.65)]'
                         : 'group-hover:scale-125 group-hover:border-white/80'
