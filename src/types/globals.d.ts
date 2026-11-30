@@ -5,6 +5,7 @@ declare global {
   interface Window {
     __sceneController?: SceneController;
     THREE?: typeof THREE;
+    __ENABLE_SCENE_DEBUG__?: boolean;
   }
 
   interface Navigator {

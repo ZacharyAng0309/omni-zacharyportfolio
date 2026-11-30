@@ -97,6 +97,7 @@ export class Engine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private backend: GraphicsBackend = 'webgl2';
+  private webgpuSupported: boolean = false;
   private width: number;
   private height: number;
   private isDisposed: boolean = false;
@@ -129,11 +130,12 @@ export class Engine {
   }
 
   private detectGraphicsBackend(): void {
-    if (typeof navigator !== 'undefined' && 'gpu' in navigator && Boolean(navigator.gpu)) {
-      this.backend = 'webgpu';
-    } else {
-      this.backend = 'webgl2';
+    try {
+      this.webgpuSupported = typeof navigator !== 'undefined' && 'gpu' in navigator && Boolean(navigator.gpu);
+    } catch {
+      this.webgpuSupported = false;
     }
+    this.backend = 'webgl2';
   }
 
   public getBackend(): GraphicsBackend {
@@ -141,7 +143,7 @@ export class Engine {
   }
 
   public isWebGPUSupported(): boolean {
-    return this.backend === 'webgpu';
+    return this.webgpuSupported;
   }
 
   public getRenderer(): THREE.WebGLRenderer {

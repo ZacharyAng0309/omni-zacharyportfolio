@@ -181,25 +181,25 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
         className="hidden sm:block fixed inset-4 z-20 pointer-events-none select-none"
       >
         <div
-          className="absolute top-0 left-0 w-4 h-4 border-t border-l transition-colors duration-500"
+          className={`absolute top-0 left-0 w-4 h-4 border-t border-l ${isReducedMotion ? 'transition-none' : 'transition-colors duration-500'}`}
           style={{ borderColor: `${currentAct.accentColor}40` }}
         />
         <span className="hidden min-[1440px]:inline absolute top-1 left-5 font-mono text-[8px] tracking-[0.22em] text-white/30 uppercase">
           REC ● 2.39:1
         </span>
         <div
-          className="absolute top-0 right-0 w-4 h-4 border-t border-r transition-colors duration-500"
+          className={`absolute top-0 right-0 w-4 h-4 border-t border-r ${isReducedMotion ? 'transition-none' : 'transition-colors duration-500'}`}
           style={{ borderColor: `${currentAct.accentColor}40` }}
         />
         <span className="hidden min-[1440px]:inline absolute top-1 right-5 font-mono text-[8px] tracking-[0.22em] text-white/30 uppercase">
           {fovLabel}
         </span>
         <div
-          className="absolute bottom-0 left-0 w-4 h-4 border-b border-l transition-colors duration-500"
+          className={`absolute bottom-0 left-0 w-4 h-4 border-b border-l ${isReducedMotion ? 'transition-none' : 'transition-colors duration-500'}`}
           style={{ borderColor: `${currentAct.accentColor}40` }}
         />
         <div
-          className="absolute bottom-0 right-0 w-4 h-4 border-b border-r transition-colors duration-500"
+          className={`absolute bottom-0 right-0 w-4 h-4 border-b border-r ${isReducedMotion ? 'transition-none' : 'transition-colors duration-500'}`}
           style={{ borderColor: `${currentAct.accentColor}40` }}
         />
       </div>
@@ -231,7 +231,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
               <div
                 aria-hidden="true"
                 data-testid="cinema-hover-preview"
-                className="pointer-events-none absolute top-[calc(100%+10px)] z-40 -translate-x-1/2 px-2 py-0.5 rounded bg-[#07090f]/95 border border-white/15 text-[9px] font-mono text-[#F4F0EA] whitespace-nowrap shadow-lg"
+                className="pointer-events-none absolute top-[calc(100%+8px)] sm:top-[calc(100%+10px)] z-40 -translate-x-1/2 px-2 py-0.5 rounded bg-[#07090f]/95 border border-white/15 text-[9px] font-mono text-[#F4F0EA] whitespace-nowrap shadow-lg"
                 style={{ left: `${Math.min(92, Math.max(8, previewRatio * 100))}%` }}
               >
                 <span style={{ color: previewAct.accentColor }}>{previewAct.sceneSlate}</span>
@@ -267,54 +267,56 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
               onPointerLeave={handlePointerLeave}
               onPointerCancel={handlePointerUp}
               onKeyDown={handleTrackKeyDown}
-              className="relative h-1.5 w-full rounded-full bg-white/12 cursor-ew-resize touch-none overflow-visible flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
+              className="group relative flex items-center w-full min-h-[28px] cursor-ew-resize touch-none focus-visible:outline-none"
             >
-              {/* Subtle film perforation ticks */}
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 opacity-25 rounded-full overflow-hidden"
-                style={{
-                  backgroundImage:
-                    'repeating-linear-gradient(90deg, rgba(255,255,255,0.4) 0px, rgba(255,255,255,0.4) 1px, transparent 1px, transparent 12px)',
-                }}
-              />
-
-              {/* Active reel progress fill */}
-              <div
-                aria-hidden="true"
-                className="h-full rounded-l-full transition-[width] duration-75"
-                style={{
-                  width: `${clampedProgress * 100}%`,
-                  background: `linear-gradient(90deg, rgba(255,255,255,0.22), ${currentAct.accentColor})`,
-                }}
-              />
-
-              {/* Hover ghost reticle line */}
-              {hoverRatio !== null && (
+              <div className="relative h-1.5 w-full rounded-full bg-white/12 overflow-visible flex items-center pointer-events-none group-focus-visible:ring-2 group-focus-visible:ring-[#F4F0EA]/80">
+                {/* Subtle film perforation ticks */}
                 <div
                   aria-hidden="true"
-                  className="absolute top-0 bottom-0 w-px bg-white/45 pointer-events-none"
-                  style={{ left: `${hoverRatio * 100}%` }}
-                />
-              )}
-
-              {/* Playhead needle & tactile diamond reticle */}
-              <div
-                aria-hidden="true"
-                className="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white shadow-[0_0_10px_rgba(255,255,255,0.95)] pointer-events-none z-20"
-                style={{ left: `calc(${clampedProgress * 100}% - 1px)` }}
-              >
-                <span
-                  className="block w-1.5 h-1.5 rotate-45 -translate-x-[2px] -translate-y-0.5 rounded-[1px]"
+                  className="absolute inset-0 opacity-25 rounded-full overflow-hidden"
                   style={{
-                    backgroundColor: '#ffffff',
-                    boxShadow: `0 0 8px ${currentAct.accentColor}`,
+                    backgroundImage:
+                      'repeating-linear-gradient(90deg, rgba(255,255,255,0.4) 0px, rgba(255,255,255,0.4) 1px, transparent 1px, transparent 12px)',
                   }}
                 />
+
+                {/* Active reel progress fill */}
+                <div
+                  aria-hidden="true"
+                  className={`h-full rounded-l-full ${isReducedMotion ? 'transition-none' : 'transition-[width] duration-75'}`}
+                  style={{
+                    width: `${clampedProgress * 100}%`,
+                    background: `linear-gradient(90deg, rgba(255,255,255,0.22), ${currentAct.accentColor})`,
+                  }}
+                />
+
+                {/* Hover ghost reticle line */}
+                {hoverRatio !== null && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute top-0 bottom-0 w-px bg-white/45 pointer-events-none"
+                    style={{ left: `${hoverRatio * 100}%` }}
+                  />
+                )}
+
+                {/* Playhead needle & tactile diamond reticle */}
+                <div
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white shadow-[0_0_10px_rgba(255,255,255,0.95)] pointer-events-none z-20"
+                  style={{ left: `calc(${clampedProgress * 100}% - 1px)` }}
+                >
+                  <span
+                    className="block w-1.5 h-1.5 rotate-45 -translate-x-[2px] -translate-y-0.5 rounded-[1px]"
+                    style={{
+                      backgroundColor: '#ffffff',
+                      boxShadow: `0 0 8px ${currentAct.accentColor}`,
+                    }}
+                  />
+                </div>
               </div>
             </div>
 
-            {/* 6 Sleek Chapter Tick Dots with Non-Overlapping 24x44px Mobile / 44x44px sm+ Accessible Touch Hitboxes */}
+            {/* 6 Sleek Chapter Tick Dots with Non-Overlapping 20x44px (<360px) / 24x44px / 44x44px sm+ Accessible Touch Hitboxes */}
             {WHISPER_ACTS.map((act) => {
               const isActive = act.sectionId === currentAct.sectionId;
               const pct = (act.actIndex / 5) * 100;
@@ -327,7 +329,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
                   aria-label={`Jump to Act 0${act.actIndex + 1} ${act.shortCutLabel}`}
                   onClick={() => onSelectChapter(act.sectionId)}
                   style={{ left: `${pct}%` }}
-                  className="group absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-6 h-11 sm:w-11 sm:h-11 flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
+                  className="group absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-5 min-[360px]:w-6 h-11 sm:w-11 sm:h-11 flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
                 >
                   <span
                     aria-hidden="true"

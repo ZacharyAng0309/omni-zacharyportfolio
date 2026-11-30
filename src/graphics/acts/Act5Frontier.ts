@@ -4,6 +4,7 @@ import {
   createGltfLoader,
   resolveAssetUrl,
 } from '../core/gltfLoader';
+import { disposeVRAM } from '../core/Engine';
 import { assetUrl } from '../../utils/assetUrl';
 import type { InteractiveAct } from './ActBase';
 
@@ -12,6 +13,7 @@ export interface Act5FrontierOptions {
   materialsList: THREE.Material[];
   onSelectCaseStudyNode?: (slug: string) => void;
   onModelLoaded?: () => void;
+  onExplodeStateChange?: (exploded: boolean) => void;
 }
 
 interface FrontierCoreSpec {
@@ -95,6 +97,8 @@ export class Act5Frontier implements InteractiveAct {
   private studioEnvMap: THREE.Texture | null = null;
   private hasRequestedLoad: boolean = false;
   private isGlbLoaded: boolean = false;
+  private isDisposed: boolean = false;
+  private animTime: number = 0;
   private onModelLoaded?: () => void;
   private glbCoreTiers: {
     t1: THREE.Object3D | null;
@@ -107,6 +111,7 @@ export class Act5Frontier implements InteractiveAct {
 
   private dummyObj: THREE.Object3D = new THREE.Object3D();
   private onSelectCaseStudyNode?: (slug: string) => void;
+  private onExplodeStateChange?: (exploded: boolean) => void;
 
   private createMonitorTelemetryTexture(spec: {
     title: string;
@@ -168,6 +173,7 @@ export class Act5Frontier implements InteractiveAct {
   constructor(options: Act5FrontierOptions) {
     this.onSelectCaseStudyNode = options.onSelectCaseStudyNode;
     this.onModelLoaded = options.onModelLoaded;
+    this.onExplodeStateChange = options.onExplodeStateChange;
     this.frontierGroup = new THREE.Group();
     this.frontierGroup.name = 'FrontierGroup';
     this.frontierGroup.position.set(0, 0, -75.0); // Act 5 Station at Z = -75.0
@@ -502,20 +508,25 @@ export class Act5Frontier implements InteractiveAct {
   }
 
   public ensureLoaded(): void {
-    if (this.hasRequestedLoad || typeof window === 'undefined') return;
+    if (this.isDisposed || this.hasRequestedLoad || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     this.loadFrontierGLB(assetUrl('models/props/act5_frontier.glb')).catch(() => {});
   }
 
   public async loadFrontierGLB(url: string = assetUrl('models/props/act5_frontier.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     try {
       const resolvedUrl = resolveAssetUrl(url);
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           const root = gltf.scene;
           root.name = 'Act5FrontierGLB';
           root.position.set(0, -1.45, 0);
@@ -730,12 +741,16 @@ export class Act5Frontier implements InteractiveAct {
   }
 
   public selectCore(slug: string | null, explode?: boolean): void {
+    const prevExploded = this.isStrataExploded;
     if (slug === null) {
       this.selectedCoreSlug = '';
       if (typeof explode === 'boolean') {
         this.isStrataExploded = explode;
       }
       this.applyTierIsolation(null, true);
+      if (this.isStrataExploded !== prevExploded) {
+        this.onExplodeStateChange?.(this.isStrataExploded);
+      }
       return;
     }
 
@@ -752,15 +767,21 @@ export class Act5Frontier implements InteractiveAct {
     this.frontierScreenMat.emissive.setHex(hex);
 
     this.applyTierIsolation(null, true);
+    if (this.isStrataExploded !== prevExploded) {
+      this.onExplodeStateChange?.(this.isStrataExploded);
+    }
   }
 
   public toggleStrataExplode(): boolean {
     this.isStrataExploded = !this.isStrataExploded;
+    this.onExplodeStateChange?.(this.isStrataExploded);
     return this.isStrataExploded;
   }
 
   public setStrataExploded(exploded: boolean): void {
+    if (this.isStrataExploded === exploded) return;
     this.isStrataExploded = exploded;
+    this.onExplodeStateChange?.(this.isStrataExploded);
   }
 
   public triggerCaseStudyCallback(slug: string): void {
@@ -804,7 +825,10 @@ export class Act5Frontier implements InteractiveAct {
     });
     this.frontierTensorCore.scale.y = 1.0 + this.explodeFactor * 0.52;
     this.frontierTensorCore.position.y = 1.25 + this.explodeFactor * 0.18;
-    const tNow = isReducedMotion ? 0.0 : Date.now() * 0.0022;
+    if (!isReducedMotion) {
+      this.animTime += clampedDelta;
+    }
+    const tNow = isReducedMotion ? 0.0 : this.animTime * 2.2;
     this.frontierPacketRings.forEach((pRing, pIdx) => {
       const baseH = 0.96 + pIdx * 0.28 + this.explodeFactor * (0.12 + pIdx * 0.10);
       const wave = isReducedMotion ? 0 : Math.sin(tNow + pIdx * 2.1) * 0.045;
@@ -842,6 +866,7 @@ export class Act5Frontier implements InteractiveAct {
   }
 
   public dispose(): void {
+    this.isDisposed = true;
     this.studioEnvMap = null;
     for (const geo of this.disposableGeos) {
       geo.dispose();

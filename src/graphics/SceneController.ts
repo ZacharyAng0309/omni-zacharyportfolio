@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Engine, type GraphicsBackend } from './core/Engine';
+import { Engine, disposeVRAM, type GraphicsBackend } from './core/Engine';
 import { CameraRig } from './core/CameraRig';
 import { ParticleLattice } from './core/ParticleLattice';
 import { SoundEngine } from './core/SoundEngine';
@@ -228,26 +228,39 @@ export class SceneController {
   private introWelcomeUntil: number = 0;
   private explicitIntroUntil: number = 0;
   private usherTargetUntil: number = 0;
+  private sheetUsherUntil: number = 0;
   private hasPlayedInitialIntro: boolean = false;
   private usherGazeTarget: THREE.Vector3 | null = null;
   private lastStationIndex: number = 0;
+  private lastAudioActIndex: number = 0;
   private interestFocusColor: THREE.Color = new THREE.Color(0x00f2fe);
   private lastExplodeToggleTime: number = 0;
   private lastExplodeRealTime: number = 0;
   private lastFrontierExplodeToggleTime: number = 0;
   private lastFrontierExplodeRealTime: number = 0;
+  private lastEmittedHeroExploded: boolean = false;
+  private lastEmittedFrontierExploded: boolean = false;
   private lastTomeInspectTime: number = -1;
   private lastTomeInspectRealTime: number = 0;
+  private lastBadgeSurgeTime: number = -1;
+  private lastBadgeSurgeRealTime: number = 0;
   private lastPulseSummitTime: number = -1;
   private lastPulseSummitRealTime: number = 0;
+  private lastCosmicPulseTime: number = -1;
+  private lastCosmicPulseRealTime: number = 0;
   private virtualTime: number = 0;
   private isPointerDown: boolean = false;
+  private pointerDownPos: { x: number; y: number } | null = null;
+  private pointerDragExceeded: boolean = false;
   private isSheetOpen: boolean = false;
   private lastHoverRaycastAt: number = 0;
   private hoveredPropId: string | null = null;
   private reducedMotionFramesRemaining: number = 40;
   private prefetchTimerIds: number[] = [];
   private hasScheduledPrefetch: boolean = false;
+  private renderErrorCount: number = 0;
+  private consecutiveRenderErrors: number = 0;
+  private static readonly MAX_LOGGED_RENDER_ERRORS = 5;
 
   // Material Collections for Cross-Fading
   private act1Materials: THREE.Material[] = [];
@@ -261,6 +274,8 @@ export class SceneController {
   private pointerMoveHandler: ((e: MouseEvent) => void) | null = null;
   private pointerDownHandler: ((e: MouseEvent) => void) | null = null;
   private pointerUpHandler: ((e: MouseEvent) => void) | null = null;
+  private pointerCancelHandler: (() => void) | null = null;
+  private windowBlurHandler: (() => void) | null = null;
   private sceneActionHandler: ((e: Event) => void) | null = null;
   private explodeStrataHandler: ((e: Event) => void) | null = null;
 
@@ -763,7 +778,12 @@ export class SceneController {
     // 6. Initialize AvatarRig (Root Armature)
     this.avatarRig = new THREE.Group();
     this.avatarRig.name = 'AvatarRig';
+    const initialRigScale = this.isMobile ? 0.75 : 1.0;
+    this.avatarRig.scale.set(initialRigScale, initialRigScale, initialRigScale);
     this.avatarRig.position.copy(SceneController.PERSONA_STATIONS[0]!.pos);
+    if (initialRigScale < 0.999) {
+      this.avatarRig.position.y += (-1.45 + 0.14) * (1.0 - initialRigScale);
+    }
     this.avatarRig.rotation.y = SceneController.PERSONA_STATIONS[0]!.rotY;
     this.scene.add(this.avatarRig);
 
@@ -796,7 +816,9 @@ export class SceneController {
         onAssetLoaded();
         this.scheduleSequentialActPrefetch();
       },
+      onExplodeStateChange: () => this.syncExplodeStateNotifications(),
     });
+    this.syncAct1StudioWorldAnchor();
     this.personaBodyGroup = this.avatarRig.getObjectByName('PersonaBody') as THREE.Group;
 
     this.act2 = new Act2Academy({
@@ -823,6 +845,7 @@ export class SceneController {
       materialsList: this.act5Materials,
       onSelectCaseStudyNode: (slug) => this.callbacks.onSelectCaseStudyNode?.(slug),
       onModelLoaded: onAssetLoaded,
+      onExplodeStateChange: () => this.syncExplodeStateNotifications(),
     });
 
     this.act6 = new Act6HorizonGateway({
@@ -852,8 +875,16 @@ export class SceneController {
     this.bindEvents();
 
     if (typeof window !== 'undefined') {
-      window.__sceneController = this;
-      window.THREE = THREE;
+      if (
+        SceneController.isSceneDebugEnabled(
+          import.meta.env.DEV,
+          import.meta.env.MODE,
+          window
+        )
+      ) {
+        window.__sceneController = this;
+        window.THREE = THREE;
+      }
       if (this.renderHumanoidOnStage) {
         this.loadGLTFModel(assetUrl('models/zachary_character.glb')).catch(() => {});
       }
@@ -1044,24 +1075,85 @@ export class SceneController {
     }
   }
 
+  private syncAct1StudioWorldAnchor(): void {
+    const studioGroup = this.act1.getStudioGroup();
+    const st0 = SceneController.PERSONA_STATIONS[0]!;
+    if (studioGroup && this.scrollProgress <= 0.16) {
+      const invScale = 1.0 / Math.max(this.avatarRig.scale.x || 1.0, 0.01);
+      studioGroup.scale.setScalar(invScale);
+      const dx = (st0.pos.x - this.avatarRig.position.x) * invScale;
+      const dy = (st0.pos.y - this.avatarRig.position.y) * invScale;
+      const dz = (st0.pos.z - this.avatarRig.position.z) * invScale;
+      const cosR = Math.cos(this.avatarRig.rotation.y);
+      const sinR = Math.sin(this.avatarRig.rotation.y);
+      studioGroup.position.set(
+        dx * cosR - dz * sinR,
+        dy,
+        dx * sinR + dz * cosR
+      );
+      studioGroup.rotation.y = st0.rotY - this.avatarRig.rotation.y;
+    }
+  }
+
+  private resetPointerState(): void {
+    this.isPointerDown = false;
+    this.pointerDownPos = null;
+    this.pointerDragExceeded = false;
+    this.act1.onPointerUp();
+  }
+
   private bindEvents(): void {
     if (typeof window === 'undefined') return;
 
     this.pointerMoveHandler = (e: MouseEvent) => {
-      this.act1.onPointerMove(e.clientX, e.clientY);
+      if (this.isPointerDown && this.pointerDownPos) {
+        if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
+          this.pointerDragExceeded = true;
+        }
+        if (this.pointerDragExceeded) {
+          if (this.scrollProgress <= 0.16 && !this.isSheetOpen) {
+            this.act1.onPointerMove(e.clientX, e.clientY);
+          } else {
+            this.act1.onPointerUp();
+          }
+        }
+      }
       this.updateHoverRaycast(e);
     };
 
     this.pointerDownHandler = (e: MouseEvent) => {
+      if (typeof e.button === 'number' && e.button !== 0) return;
       if (!this.isPointerEventOnStage(e)) return;
       this.isPointerDown = true;
-      this.act1.onPointerDown(e.clientX, e.clientY);
-      this.handlePointerDownRaycast(e);
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.pointerDragExceeded = false;
+      if (this.scrollProgress <= 0.16 && !this.isSheetOpen) {
+        this.act1.onPointerDown(e.clientX, e.clientY);
+      }
     };
 
-    this.pointerUpHandler = () => {
-      this.isPointerDown = false;
-      this.act1.onPointerUp();
+    this.pointerUpHandler = (e: MouseEvent) => {
+      const wasPointerDown = this.isPointerDown;
+      const downPos = this.pointerDownPos;
+      const dragExceeded = this.pointerDragExceeded;
+      this.resetPointerState();
+      if (!wasPointerDown || !downPos || dragExceeded) return;
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      if (
+        Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) <= 5 &&
+        this.isPointerEventOnStage(e)
+      ) {
+        this.handlePointerClickRaycast(e);
+      }
+    };
+
+    this.pointerCancelHandler = () => {
+      this.resetPointerState();
+    };
+
+    this.windowBlurHandler = () => {
+      this.resetPointerState();
+      this.clearHoverCursor();
     };
 
     this.sceneActionHandler = (e: Event) => {
@@ -1071,15 +1163,45 @@ export class SceneController {
       }
     };
 
-    this.explodeStrataHandler = () => {
-      this.triggerSceneAction('explode_strata');
+    this.explodeStrataHandler = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, unknown> | null>)?.detail;
+      this.triggerSceneAction(
+        'explode_strata',
+        detail && typeof detail === 'object' ? detail : undefined
+      );
     };
 
     window.addEventListener('pointermove', this.pointerMoveHandler, { passive: true });
     window.addEventListener('pointerdown', this.pointerDownHandler);
     window.addEventListener('pointerup', this.pointerUpHandler);
+    window.addEventListener('pointercancel', this.pointerCancelHandler);
+    window.addEventListener('blur', this.windowBlurHandler);
     window.addEventListener('portfolio:scene_action', this.sceneActionHandler);
     window.addEventListener('portfolio:explode_strata', this.explodeStrataHandler);
+  }
+
+  private syncExplodeStateNotifications(): void {
+    if (this.isDisposed) return;
+    const heroExploded = this.act1.isEngineExplodedState();
+    const frontierExploded = this.act5.isStrataExplodedState();
+    if (
+      heroExploded === this.lastEmittedHeroExploded &&
+      frontierExploded === this.lastEmittedFrontierExploded
+    ) {
+      return;
+    }
+    this.lastEmittedHeroExploded = heroExploded;
+    this.lastEmittedFrontierExploded = frontierExploded;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('portfolio:explode_state_change', {
+          detail: {
+            hero: heroExploded,
+            'ai-solutions': frontierExploded,
+          },
+        })
+      );
+    }
   }
 
   public triggerRaycast(ndcX: number, ndcY: number): void {
@@ -1174,6 +1296,9 @@ export class SceneController {
 
     this.ensureActAssetsLoaded(this.scrollProgress, actIndex);
     this.activeSubTarget = { actIndex, subTargetId };
+    if (this.isSheetOpen) {
+      this.sheetUsherUntil = this.virtualTime + 2.5;
+    }
     const cfg = SceneController.DIORAMA_SUB_TARGETS.find(
       (item) => item.actIndex === actIndex && item.id === subTargetId
     );
@@ -1183,6 +1308,7 @@ export class SceneController {
         subTargetId,
         camPos: cfg.focusCamPos,
         lookAt: cfg.focusLookAt,
+        anchorX: cfg.worldAnchor.x,
         fov: cfg.focusFov,
       });
     }
@@ -1191,7 +1317,11 @@ export class SceneController {
     if (actIndex === 0) {
       if (subTargetId === 'strategy-table') {
         this.act1.setCoreFocusHighlight(false);
-        this.triggerSceneAction('explode_strata', { exploded: !this.act1.isEngineExplodedState() });
+        this.triggerSceneAction('explode_strata', {
+          section: 'hero',
+          exploded: !this.act1.isEngineExplodedState(),
+          immediate: true,
+        });
         this.triggerSceneAction('keynote_present');
       } else if (subTargetId === 'optical-core' || subTargetId === 'spectacles') {
         this.act1.setCoreFocusHighlight(true);
@@ -1205,7 +1335,7 @@ export class SceneController {
       this.triggerSceneAction('tome_inspect', { preserveVolume: true });
     } else if (actIndex === 2) {
       this.act3.selectCategory(subTargetId);
-      this.triggerSceneAction('badge_surge');
+      this.triggerSceneAction('badge_surge', { immediate: true });
     } else if (actIndex === 3) {
       this.act4.selectWaypoint(subTargetId);
       this.triggerSceneAction('trophy_present');
@@ -1247,15 +1377,23 @@ export class SceneController {
     this.introWelcomeUntil = 0;
     this.explicitIntroUntil = 0;
     this.usherTargetUntil = 0;
+    this.sheetUsherUntil = 0;
     this.usherGazeTarget = null;
   }
 
   public setSheetOpen(isOpen: boolean): void {
+    const wasSheetOpen = this.isSheetOpen;
     this.isSheetOpen = isOpen;
     this.cameraRig.setSheetOpen(isOpen);
     this.bumpReducedMotionSettleFrames(40);
     if (isOpen) {
+      if (!wasSheetOpen) {
+        this.sheetUsherUntil = this.virtualTime + 2.5;
+      }
+      this.resetPointerState();
       this.clearHoverCursor();
+    } else {
+      this.sheetUsherUntil = 0;
     }
   }
 
@@ -1413,9 +1551,10 @@ export class SceneController {
     return results;
   }
 
-  private handlePointerDownRaycast(e: MouseEvent): void {
+  private handlePointerClickRaycast(e: MouseEvent): void {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
+    if (width <= 0 || height <= 0) return;
     const ndcX = (e.clientX / width) * 2 - 1;
     const ndcY = -(e.clientY / height) * 2 + 1;
     this.triggerRaycast(ndcX, ndcY);
@@ -1428,8 +1567,17 @@ export class SceneController {
   public getScene(): THREE.Scene { return this.scene; }
   public getCamera(): THREE.PerspectiveCamera { return this.cameraRig.getCamera(); }
   public getAvatarRig(): THREE.Group { return this.avatarRig; }
+  public static isSceneDebugEnabled(
+    dev: boolean = import.meta.env.DEV,
+    mode: string = import.meta.env.MODE,
+    win: { __ENABLE_SCENE_DEBUG__?: boolean } | undefined = typeof window !== 'undefined' ? window : undefined
+  ): boolean {
+    return dev === true || mode === 'test' || win?.__ENABLE_SCENE_DEBUG__ === true;
+  }
+
   public getBackend(): GraphicsBackend { return this.engine.getBackend(); }
   public isWebGPUSupported(): boolean { return this.engine.isWebGPUSupported(); }
+  public getRenderErrorCount(): number { return this.renderErrorCount; }
 
   public isAudioEnabled(): boolean { return this.soundEngine.isAudioEnabled(); }
   public toggleAudio(): boolean { return this.soundEngine.toggleAudio(); }
@@ -1550,6 +1698,7 @@ export class SceneController {
       duration?: number;
       color?: string;
       preserveVolume?: boolean;
+      immediate?: boolean;
       subTargetId?: string;
       targetPos?: { x: number; y: number; z: number };
       [key: string]: unknown;
@@ -1575,12 +1724,16 @@ export class SceneController {
         if (options && typeof options.exploded === 'boolean') {
           if (targetFrontier) {
             this.act5.setStrataExploded(options.exploded);
-            this.lastFrontierExplodeToggleTime = this.virtualTime;
-            this.lastFrontierExplodeRealTime = Date.now();
+            if (!options.immediate) {
+              this.lastFrontierExplodeToggleTime = this.virtualTime;
+              this.lastFrontierExplodeRealTime = Date.now();
+            }
           } else {
             this.act1.setExploded(options.exploded);
-            this.lastExplodeToggleTime = this.virtualTime;
-            this.lastExplodeRealTime = Date.now();
+            if (!options.immediate) {
+              this.lastExplodeToggleTime = this.virtualTime;
+              this.lastExplodeRealTime = Date.now();
+            }
           }
           this.soundEngine.playHapticClick(440, 0.06);
         } else {
@@ -1610,15 +1763,27 @@ export class SceneController {
         this.explicitIntroUntil = 0;
         this.usherTargetUntil = 0;
         this.badgeSurgeUntil = this.virtualTime + 3.0;
-        this.act3.triggerBadgeSurge(3.0);
-        this.soundEngine.playHapticClick(660, 0.06);
+        if (options?.immediate) {
+          this.act3.triggerBadgeSurge(3.0);
+          this.soundEngine.playHapticClick(660, 0.06);
+        } else {
+          const nowMs = Date.now();
+          const dVirtual = this.virtualTime - this.lastBadgeSurgeTime;
+          const dReal = nowMs - this.lastBadgeSurgeRealTime;
+          if (dVirtual >= 0.1 || dReal >= 100) {
+            this.lastBadgeSurgeTime = this.virtualTime;
+            this.lastBadgeSurgeRealTime = nowMs;
+            this.act3.triggerBadgeSurge(3.0);
+            this.soundEngine.playHapticClick(660, 0.06);
+          }
+        }
         break;
       }
       case 'handshake_wave': {
         this.introWelcomeUntil = 0;
         this.explicitIntroUntil = 0;
         this.usherTargetUntil = 0;
-        this.handshakeWaveUntil = this.virtualTime + 3.0;
+        this.handshakeWaveUntil = this.virtualTime + 2.0;
         this.soundEngine.playTransitionSweep();
         break;
       }
@@ -1764,9 +1929,29 @@ export class SceneController {
         break;
       }
       case 'cosmic_pulse': {
-        this.soundEngine.playHarmonicHum(110, 0.4);
+        if (options?.immediate) {
+          this.soundEngine.playHarmonicHum(110, 0.4);
+        } else {
+          const nowMs = Date.now();
+          const dVirtual = this.virtualTime - this.lastCosmicPulseTime;
+          const dReal = nowMs - this.lastCosmicPulseRealTime;
+          if (dVirtual >= 0.1 || dReal >= 100) {
+            this.lastCosmicPulseTime = this.virtualTime;
+            this.lastCosmicPulseRealTime = nowMs;
+            this.soundEngine.playHarmonicHum(110, 0.4);
+          }
+        }
         break;
       }
+    }
+  }
+
+  private syncAudioActTransition(stIdx: number, w: number): void {
+    const audioActIdx = Math.min(5, w >= 0.5 ? stIdx + 1 : stIdx);
+    if (this.lastAudioActIndex !== audioActIdx) {
+      const prevAudioIdx = this.lastAudioActIndex;
+      this.lastAudioActIndex = audioActIdx;
+      this.soundEngine.playActTransition(prevAudioIdx, audioActIdx);
     }
   }
 
@@ -1779,9 +1964,8 @@ export class SceneController {
       this.clearHoverCursor();
     }
     if (stIdx === 5 && prevIdx !== 5 && !this.isReducedMotion) {
-      this.act6ArrivalGreetUntil = this.virtualTime + 2.4;
+      this.act6ArrivalGreetUntil = this.virtualTime + 2.0;
     }
-    this.soundEngine.playActTransition(prevIdx, stIdx);
   }
 
   public updateScroll(progress: number): void {
@@ -1792,11 +1976,15 @@ export class SceneController {
     this.scrollVelocity = dScroll / 0.016;
     this.lastScrollProgress = progress;
     this.scrollProgress = THREE.MathUtils.clamp(progress, 0, 1);
-    const { stIdx, camProgress } = this.getCanonicalStationProgress(this.scrollProgress);
+    if (this.scrollProgress > 0.16) {
+      this.resetPointerState();
+    }
+    const { stIdx, w, camProgress } = this.getCanonicalStationProgress(this.scrollProgress);
     this.ensureActAssetsLoaded(this.scrollProgress, this.activeSubTarget?.actIndex ?? stIdx);
     if (this.lastStationIndex !== stIdx) {
       this.handleStationChanged(this.lastStationIndex, stIdx);
     }
+    this.syncAudioActTransition(stIdx, w);
     this.cameraRig.updateScroll(camProgress);
     this.cameraRig.update(0.016, this.isReducedMotion);
   }
@@ -1835,6 +2023,22 @@ export class SceneController {
     if (this.avatarRig) {
       const s = this.isMobile ? 0.75 : 1.0;
       this.avatarRig.scale.set(s, s, s);
+      const { stIdx, w } = this.getCanonicalStationProgress(this.scrollProgress);
+      const currStation = SceneController.PERSONA_STATIONS[stIdx]!;
+      const nextIdx = Math.min(stIdx + (w > 0 ? 1 : 0), 5);
+      const nextStation = SceneController.PERSONA_STATIONS[nextIdx]!;
+      if (w === 0) {
+        this.scratchVec.copy(currStation.pos);
+      } else {
+        this.scratchVec.lerpVectors(currStation.pos, nextStation.pos, w);
+      }
+      if (s < 0.999) {
+        const act1DaisLift = stIdx === 0 ? 0.14 * Math.max(0, 1.0 - w * 4.0) : 0.0;
+        this.scratchVec.y += (-1.45 + act1DaisLift) * (1.0 - s);
+      }
+      this.avatarRig.position.y = this.scratchVec.y;
+      this.syncAct1StudioWorldAnchor();
+      this.avatarRig.updateMatrixWorld(true);
     }
   }
 
@@ -2279,13 +2483,16 @@ export class SceneController {
   }
 
   public applyLoadedGLTFAvatar(gltfOrModel: { scene: THREE.Group } | THREE.Group): void {
-    if (this.isDisposed || !this.avatarRig) return;
+    const model = 'scene' in gltfOrModel ? gltfOrModel.scene : gltfOrModel;
+    if (this.isDisposed || !this.avatarRig) {
+      disposeVRAM(model);
+      return;
+    }
 
     if (this.gltfAvatarModel) {
       this.avatarRig.remove(this.gltfAvatarModel);
     }
 
-    const model = 'scene' in gltfOrModel ? gltfOrModel.scene : gltfOrModel;
     model.name = 'GLTFRealisticAvatar';
     this.gltfAvatarModel = model;
 
@@ -2628,15 +2835,20 @@ export class SceneController {
   }
 
   public async loadGLTFModel(url: string = assetUrl('models/zachary_character.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     try {
       // Resolve base URL against BASE_URL + document.baseURI so subpath hosts (e.g. GitHub Pages) never 404
       const resolvedUrl = resolveAssetUrl(url);
 
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           console.log('[SceneController] Successfully loaded GLTF model:', url);
           this.applyLoadedGLTFAvatar(gltf);
         },
@@ -2694,7 +2906,10 @@ export class SceneController {
    * STYLIZED COMPANION LOADER & ANIMATION MIXER LOCOMOTION
    * ----------------------------------------------------------- */
   public applyLoadedStylizedCompanion(gltfOrScene: { scene: THREE.Group; animations?: THREE.AnimationClip[] }): void {
-    if (this.isDisposed || !this.avatarRig) return;
+    if (this.isDisposed || !this.avatarRig) {
+      disposeVRAM(gltfOrScene.scene);
+      return;
+    }
 
     if (this.companionMixer) {
       this.companionMixer.stopAllAction();
@@ -2939,14 +3154,19 @@ export class SceneController {
   }
 
   public async loadStylizedCompanion(url: string = assetUrl('models/zachary_companion.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     try {
       const resolvedUrl = resolveAssetUrl(url);
 
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           this.applyLoadedStylizedCompanion(gltf);
         },
         undefined,
@@ -3011,12 +3231,15 @@ export class SceneController {
     const isExplicitUsher = this.virtualTime < this.usherTargetUntil;
     const isPresenting =
       this.act1.isEngineExplodedState() ||
+      this.act5.isStrataExplodedState() ||
       (this.currentPoseAction !== 'neutral' && act1PoseAllowed) ||
       tomeInspectActive ||
       badgeSurgeActive ||
       trophyPresentActive ||
       interestFocusActive;
-    const isPassiveUsher = this.hoveredPropId !== null || this.isSheetOpen;
+    const isPassiveUsher =
+      this.hoveredPropId !== null ||
+      (this.isSheetOpen && this.virtualTime < this.sheetUsherUntil);
     const isPassiveArrivalIntro =
       !this.isReducedMotion &&
       stIdx === 0 &&
@@ -3146,7 +3369,7 @@ export class SceneController {
           action.setEffectiveWeight(1.0);
           action.play();
           if (prevAction && prevAction !== action) {
-            prevAction.crossFadeTo(action, 0.30, true);
+            prevAction.crossFadeTo(action, 0.30, false);
           }
           this.companionActiveClip = resolvedName;
         }
@@ -3271,6 +3494,17 @@ export class SceneController {
     this.animateInternal(dt);
   }
 
+  private handleRenderLoopError(err: unknown): void {
+    this.renderErrorCount += 1;
+    this.consecutiveRenderErrors += 1;
+    if (this.renderErrorCount <= SceneController.MAX_LOGGED_RENDER_ERRORS) {
+      console.warn(
+        `[SceneController] Render loop error (${this.renderErrorCount}/${SceneController.MAX_LOGGED_RENDER_ERRORS}, consecutive=${this.consecutiveRenderErrors}):`,
+        err
+      );
+    }
+  }
+
   private animate(): void {
     if (this.isDisposed) return;
     if (this.isReducedMotion) {
@@ -3279,11 +3513,15 @@ export class SceneController {
       }
       this.reducedMotionFramesRemaining--;
     }
-    this.timer.update();
-    const rawDelta = this.timer.getDelta();
-    const delta = Math.min(rawDelta, 0.1);
-    this.virtualTime += delta;
-    this.animateInternal(delta);
+    try {
+      this.timer.update();
+      const rawDelta = this.timer.getDelta();
+      const delta = Math.min(rawDelta, 0.1);
+      this.virtualTime += delta;
+      this.animateInternal(delta);
+    } catch (err) {
+      this.handleRenderLoopError(err);
+    }
   }
 
   private animateInternal(delta: number): void {
@@ -3337,6 +3575,7 @@ export class SceneController {
     if (this.lastStationIndex !== stIdx) {
       this.handleStationChanged(this.lastStationIndex, stIdx);
     }
+    this.syncAudioActTransition(stIdx, w);
 
     const act1WeightFade = sp <= 0.08 ? 1.0 : THREE.MathUtils.clamp(1.0 - (sp - 0.08) / 0.08, 0.0, 1.0);
     const effectivePoseWeight = this.poseWeight * act1WeightFade;
@@ -3387,9 +3626,10 @@ export class SceneController {
         targetRotY += this.mouseParallax.x * 0.10;
       }
       const rigScale = this.avatarRig.scale.y || 1.0;
-      if (rigScale < 0.999 && (stIdx > 0 || w > 0)) {
-        // Compensate world floor Y (-1.45) when AvatarRig is scaled down on mobile viewports so feet stay flush on Act 2-6 plinths
-        this.scratchVec.y += -1.45 * (1.0 - rigScale) * (stIdx === 0 ? w : 1.0);
+      if (rigScale < 0.999) {
+        // Compensate world floor Y (-1.45, plus Act 1 dais +0.14m lift) when AvatarRig is scaled down on mobile viewports so feet stay flush
+        const act1DaisLift = stIdx === 0 ? 0.14 * Math.max(0, 1.0 - w * 4.0) : 0.0;
+        this.scratchVec.y += (-1.45 + act1DaisLift) * (1.0 - rigScale);
       }
 
       if (this.isReducedMotion) {
@@ -3406,23 +3646,8 @@ export class SceneController {
         );
       }
 
-      // Keep Act 1 StudioGroup anchored in world space at Station 0 so walking departure (sp = 0.06..0.16) never slides the studio floor
-      const studioGroup = this.act1.getStudioGroup();
-      const st0 = SceneController.PERSONA_STATIONS[0]!;
-      if (studioGroup && sp <= 0.16) {
-        const invScale = 1.0 / Math.max(this.avatarRig.scale.x || 1.0, 0.01);
-        const dx = (st0.pos.x - this.avatarRig.position.x) * invScale;
-        const dy = (st0.pos.y - this.avatarRig.position.y) * invScale;
-        const dz = (st0.pos.z - this.avatarRig.position.z) * invScale;
-        const cosR = Math.cos(this.avatarRig.rotation.y);
-        const sinR = Math.sin(this.avatarRig.rotation.y);
-        studioGroup.position.set(
-          dx * cosR - dz * sinR,
-          dy,
-          dx * sinR + dz * cosR
-        );
-        studioGroup.rotation.y = st0.rotY - this.avatarRig.rotation.y;
-      }
+      // Keep Act 1 StudioGroup anchored in world space at Station 0 (and at 1.0 world scale on mobile) so walking departure never slides the studio floor
+      this.syncAct1StudioWorldAnchor();
 
       // Per-Act Dynamic Atmosphere & Portrait Beauty Lighting
       const currPalette = SceneController.ACT_ATMOSPHERE_PALETTES[stIdx] ?? SceneController.ACT_ATMOSPHERE_PALETTES[0]!;
@@ -3996,7 +4221,12 @@ export class SceneController {
     this.depthPortrait.update(safeDelta, this.mouseParallax.x, this.mouseParallax.y, this.isReducedMotion);
 
     // 6. Render
-    this.engine.render(this.scene, this.cameraRig.getCamera());
+    try {
+      this.engine.render(this.scene, this.cameraRig.getCamera());
+      this.consecutiveRenderErrors = 0;
+    } catch (err) {
+      this.handleRenderLoopError(err);
+    }
   }
 
   /* -------------------------------------------------------------
@@ -4011,15 +4241,21 @@ export class SceneController {
       window.clearTimeout(timerId);
     }
     this.prefetchTimerIds = [];
+    this.isPointerDown = false;
+    this.pointerDownPos = null;
+    this.pointerDragExceeded = false;
     this.clearHoverCursor();
     if (typeof window !== 'undefined') {
       if (this.pointerMoveHandler) window.removeEventListener('pointermove', this.pointerMoveHandler);
       if (this.pointerDownHandler) window.removeEventListener('pointerdown', this.pointerDownHandler);
       if (this.pointerUpHandler) window.removeEventListener('pointerup', this.pointerUpHandler);
+      if (this.pointerCancelHandler) window.removeEventListener('pointercancel', this.pointerCancelHandler);
+      if (this.windowBlurHandler) window.removeEventListener('blur', this.windowBlurHandler);
       if (this.sceneActionHandler) window.removeEventListener('portfolio:scene_action', this.sceneActionHandler);
       if (this.explodeStrataHandler) window.removeEventListener('portfolio:explode_strata', this.explodeStrataHandler);
       if (window.__sceneController === this) {
         delete window.__sceneController;
+        delete window.THREE;
       }
     }
 
@@ -4068,6 +4304,8 @@ export class SceneController {
     this.introWelcomeUntil = 0;
     this.explicitIntroUntil = 0;
     this.usherTargetUntil = 0;
+    this.sheetUsherUntil = 0;
+    this.lastAudioActIndex = 0;
     this.hasPlayedInitialIntro = false;
     this.usherGazeTarget = null;
     this.ambientLight = null;

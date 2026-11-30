@@ -4,6 +4,7 @@ import {
   createGltfLoader,
   resolveAssetUrl,
 } from '../core/gltfLoader';
+import { disposeVRAM } from '../core/Engine';
 import { assetUrl } from '../../utils/assetUrl';
 import type { InteractiveAct } from './ActBase';
 
@@ -41,6 +42,8 @@ export class Act6HorizonGateway implements InteractiveAct {
   private studioEnvMap: THREE.Texture | null = null;
   private hasRequestedLoad: boolean = false;
   private isGlbLoaded: boolean = false;
+  private isDisposed: boolean = false;
+  private animTime: number = 0;
   private onModelLoaded?: () => void;
   private dispatchReticleGroup!: THREE.Group;
   private dispatchReticleCore!: THREE.Mesh;
@@ -298,20 +301,25 @@ export class Act6HorizonGateway implements InteractiveAct {
   }
 
   public ensureLoaded(): void {
-    if (this.hasRequestedLoad || typeof window === 'undefined') return;
+    if (this.isDisposed || this.hasRequestedLoad || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     this.loadHorizonGLB(assetUrl('models/props/act6_horizon.glb')).catch(() => {});
   }
 
   public async loadHorizonGLB(url: string = assetUrl('models/props/act6_horizon.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     try {
       const resolvedUrl = resolveAssetUrl(url);
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           const root = gltf.scene;
           root.name = 'Act6HorizonGLB';
           root.position.set(0, -1.45, 0);
@@ -525,11 +533,13 @@ export class Act6HorizonGateway implements InteractiveAct {
       return;
     }
 
+    this.animTime += clampedDelta;
+
     if (!this.isGlbLoaded) {
       this.radarRings.forEach((r, idx) => {
         r.rotation.z += clampedDelta * (0.2 + idx * 0.1);
       });
-      this.portalInnerRing.rotation.z = Math.sin(Date.now() * 0.0015) * 0.08;
+      this.portalInnerRing.rotation.z = Math.sin(this.animTime * 1.5) * 0.08;
     }
     this.lensCrystals.forEach((crystal, idx) => {
       const isSel = crystal.userData.subTargetId === this.selectedLensId;
@@ -597,6 +607,7 @@ export class Act6HorizonGateway implements InteractiveAct {
   }
 
   public dispose(): void {
+    this.isDisposed = true;
     this.studioEnvMap = null;
     for (const geo of this.disposableGeos) {
       geo.dispose();

@@ -217,4 +217,74 @@ describe('SoundEngine filtered harmonic pad, act atmosphere & JSDOM fallback', (
     expect(createdOscillators[0]!.frequency.setValueAtTime).toHaveBeenCalledWith(65.4, 1.0);
     sound.dispose();
   });
+
+  it('cancels summit chime timers on mute/dispose, throttles hover ticks to 50ms with onended disconnect, and stops idle pad oscillators after fade (REF-18)', () => {
+    vi.useFakeTimers();
+    try {
+      const { RichAudioContext, createdOscillators, createdGains } = createRichAudioContextClass();
+      (window as unknown as { AudioContext: unknown }).AudioContext = RichAudioContext;
+      (window as unknown as { webkitAudioContext: unknown }).webkitAudioContext = RichAudioContext;
+
+      // 1. playSummitChime followed immediately by dispose() cancels all pending chime timeouts
+      const s1 = new SoundEngine();
+      s1.toggleAudio();
+      const countBeforeDisposeChime = createdOscillators.length;
+      s1.playSummitChime();
+      s1.dispose();
+      vi.advanceTimersByTime(300);
+      expect(createdOscillators.length).toBe(countBeforeDisposeChime);
+
+      // 2. playSummitChime followed by mute toggleAudio() after first chord cancels remaining chime timeouts
+      const s2 = new SoundEngine();
+      s2.toggleAudio();
+      const countBeforeMuteChime = createdOscillators.length;
+      s2.playSummitChime();
+      vi.advanceTimersByTime(10);
+      expect(createdOscillators.length).toBe(countBeforeMuteChime + 1);
+      s2.toggleAudio(); // mute
+      vi.advanceTimersByTime(300);
+      expect(createdOscillators.length).toBe(countBeforeMuteChime + 1);
+
+      // 3. Mute stops and disconnects the 3 ambient pad oscillators after 180ms fade; unmuting rebuilds 3 fresh pad voices
+      const padStartIdx = countBeforeMuteChime - 4; // 3 pad + 1 unmute click
+      expect(createdOscillators[padStartIdx]!.stop).toHaveBeenCalled();
+      expect(createdOscillators[padStartIdx + 1]!.stop).toHaveBeenCalled();
+      expect(createdOscillators[padStartIdx + 2]!.stop).toHaveBeenCalled();
+
+      const countBeforeUnmute = createdOscillators.length;
+      expect(s2.toggleAudio()).toBe(true);
+      expect(createdOscillators.length).toBe(countBeforeUnmute + 4); // 3 fresh pad + 1 haptic click
+
+      // 4. playHoverTick throttles calls within 50ms and disconnects osc + gain in onended
+      let perfNow = 1000;
+      const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => perfNow);
+      try {
+        const countBeforeHover = createdOscillators.length;
+        const gainsBeforeHover = createdGains.length;
+        s2.playHoverTick();
+        perfNow += 20;
+        s2.playHoverTick(); // suppressed (< 50ms)
+        expect(createdOscillators.length).toBe(countBeforeHover + 1);
+
+        const hoverOsc = createdOscillators[countBeforeHover]! as unknown as {
+          onended?: (() => void) | null;
+          disconnect: ReturnType<typeof vi.fn>;
+        };
+        const hoverGain = createdGains[gainsBeforeHover]!;
+        expect(typeof hoverOsc.onended).toBe('function');
+        hoverOsc.onended?.();
+        expect(hoverOsc.disconnect).toHaveBeenCalled();
+        expect(hoverGain.disconnect).toHaveBeenCalled();
+
+        perfNow += 55;
+        s2.playHoverTick(); // allowed (>= 50ms since first)
+        expect(createdOscillators.length).toBe(countBeforeHover + 2);
+      } finally {
+        perfSpy.mockRestore();
+      }
+      s2.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

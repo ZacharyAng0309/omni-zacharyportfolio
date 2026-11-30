@@ -57,10 +57,7 @@ void main() {
   // 2. Base Albedo
   vec4 albedo = texture2D(uTexture, currentTexCoords);
 
-  // 3. Normal reconstruction via screen-space derivatives
-  vec3 norm = normalize(cross(dFdx(vViewDir), dFdy(vViewDir)));
-
-  // 4. Titanium Spectacles Dynamic Specular Glint
+  // 3. Titanium Spectacles Dynamic Specular Glint
   // Spectacles region: normalized UV centered around x: 0.50, y: 0.62
   vec2 specCenter = vec2(0.50, 0.62);
   float distToGlasses = length((currentTexCoords - specCenter) * vec2(1.0, 2.2));
@@ -88,6 +85,7 @@ export class DepthPortraitMesh {
   private texture: THREE.Texture;
   private texturePath: string;
   private hasLoadedExternalTexture: boolean = false;
+  private isDisposed: boolean = false;
 
   constructor(options: DepthPortraitMeshOptions = {}) {
     const width = options.width ?? 1.8;
@@ -121,13 +119,17 @@ export class DepthPortraitMesh {
   }
 
   public ensureLoaded(): void {
-    if (this.hasLoadedExternalTexture || typeof document === 'undefined') return;
+    if (this.isDisposed || this.hasLoadedExternalTexture || typeof document === 'undefined') return;
     this.hasLoadedExternalTexture = true;
     const prevFallback = this.texture;
     const textureLoader = new THREE.TextureLoader();
     textureLoader.load(
       this.texturePath,
       (loadedTex) => {
+        if (this.isDisposed) {
+          loadedTex.dispose();
+          return;
+        }
         this.texture = loadedTex;
         const texUniform = this.material?.uniforms['uTexture'];
         if (texUniform) {
@@ -164,6 +166,7 @@ export class DepthPortraitMesh {
   }
 
   public update(delta: number, mouseX: number, mouseY: number, isReducedMotion: boolean = false): void {
+    if (this.isDisposed) return;
     const clampedDelta = Math.min(delta, 0.1);
     const timeUniform = this.material.uniforms['uTime'];
     if (timeUniform && !isReducedMotion) {
@@ -179,7 +182,13 @@ export class DepthPortraitMesh {
   }
 
   public dispose(): void {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
     this.mesh.geometry.dispose();
+    const texUniform = this.material.uniforms['uTexture'];
+    if (texUniform) {
+      texUniform.value = null;
+    }
     this.material.dispose();
     if (this.texture) {
       this.texture.dispose();

@@ -47,11 +47,50 @@ describe('CinemaTimelineHUD & SMPTE Timecode Formatter', () => {
     );
 
     const chapterBtn = screen.getByTestId('timeline-chapter-vault');
-    expect(chapterBtn.className).toContain('w-6');
+    expect(chapterBtn.className).toContain('w-5');
+    expect(chapterBtn.className).toContain('min-[360px]:w-6');
     expect(chapterBtn.className).toContain('h-11');
     expect(chapterBtn.className).toContain('sm:w-11');
     fireEvent.click(chapterBtn);
     expect(onSelectChapter).toHaveBeenCalledWith('vault');
+  });
+
+  it('provides >=28px pointer scrub hit wrapper for off-center drags and 0px chapter button overlap at 320px (REF-16)', () => {
+    const onScrubProgress = vi.fn();
+    render(
+      <CinemaTimelineHUD
+        scrollProgress={0.2}
+        activeSection="timeline"
+        onSelectChapter={vi.fn()}
+        onScrubProgress={onScrubProgress}
+      />
+    );
+
+    const track = screen.getByTestId('cinema-timeline-track');
+    expect(track.className).toContain('min-h-[28px]');
+
+    // Simulate a 108px-wide, 28px-tall track (typical 320px viewport geometry) and drag 8px off vertical center
+    Object.defineProperty(track, 'getBoundingClientRect', {
+      value: () => ({ left: 100, width: 108, top: 0, right: 208, bottom: 28, height: 28 }),
+    });
+
+    fireEvent.pointerDown(track, { clientX: 154, clientY: 22, pointerId: 7 });
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.5, 4));
+    fireEvent.pointerMove(track, { clientX: 181, clientY: 22, pointerId: 7 });
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.75, 4));
+    fireEvent.pointerUp(track, { pointerId: 7 });
+
+    // Verify 0px overlap between adjacent chapter hitboxes at 320px (w-5 = 20px <= 0.2 * 108px = 21.6px step)
+    const sectionIds = ['hero', 'timeline', 'vault', 'summit', 'ai-solutions', 'contact'];
+    const rects = sectionIds.map((id, idx) => {
+      const btn = screen.getByTestId(`timeline-chapter-${id}`);
+      expect(btn.className).toContain('w-5');
+      const center = 100 + (idx / 5) * 108;
+      return { left: center - 10, right: center + 10 };
+    });
+    for (let i = 0; i < rects.length - 1; i++) {
+      expect(rects[i]!.right).toBeLessThanOrEqual(rects[i + 1]!.left);
+    }
   });
 
   it('displays cameraFovDeg telemetry when provided and defaults to FOV 46MM • WEBGL2', () => {
@@ -92,7 +131,8 @@ describe('CinemaTimelineHUD & SMPTE Timecode Formatter', () => {
     const focusPreview = screen.getByTestId('cinema-hover-preview');
     expect(focusPreview.textContent).toContain('Crucible');
     expect(focusPreview.textContent).toContain('00:00:36:00');
-    expect(focusPreview.className).toContain('top-[calc(100%+10px)]');
+    expect(focusPreview.className).toContain('top-[calc(100%+8px)]');
+    expect(focusPreview.className).toContain('sm:top-[calc(100%+10px)]');
 
     fireEvent.keyDown(slider, { key: 'End' });
     const endPreview = screen.getByTestId('cinema-hover-preview');

@@ -29,12 +29,21 @@ export interface SlideOverInspectionSheetProps {
   isOpen: boolean;
   activeActIndex: number;
   activeSubTargetId: string | null;
+  isReducedMotion?: boolean;
   onClose: () => void;
   onSelectAct: (actIndex: number) => void;
-  onSelectSubTarget: (actIndex: number, subTargetId: string) => void;
+  onSelectSubTarget: (actIndex: number, subTargetId: string | null) => void;
   onSelectCaseStudy: (study: CaseStudy) => void;
   onInspectPressModal: () => void;
 }
+
+const isRestorableFocusTarget = (el: Element | null): el is HTMLElement => {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
+  if ((el as HTMLElement & { inert?: boolean }).inert) return false;
+  if (el.closest('[inert], [aria-hidden="true"]')) return false;
+  return true;
+};
 
 const CHAPTER_TABS = [
   { actIndex: 0, code: '01', label: 'Atelier' },
@@ -49,16 +58,25 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
   isOpen,
   activeActIndex,
   activeSubTargetId,
+  isReducedMotion = false,
   onClose,
   onSelectAct,
   onSelectSubTarget,
   onSelectCaseStudy,
   onInspectPressModal,
 }) => {
+  const sheetRef = useRef<HTMLElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [credentialFilter, setCredentialFilter] = useState<
     'all' | 'cloud-ai' | 'product-ba' | 'global-wins'
-  >('all');
+  >(() =>
+    activeSubTargetId === 'cloud-ai' ||
+    activeSubTargetId === 'product-ba' ||
+    activeSubTargetId === 'global-wins'
+      ? activeSubTargetId
+      : 'all'
+  );
   const [openPressId, setOpenPressId] = useState<string>(PRESS_CITES[0]?.id ?? 'cite-the-star');
   const [selectedLensId, setSelectedLensId] = useState<string>(
     PERSONAL_INTEREST_LENSES[0]?.id ?? 'ai-systems'
@@ -72,19 +90,47 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [prevSubTargetId, setPrevSubTargetId] = useState<string | null>(activeSubTargetId);
   const [prevActIndexProp, setPrevActIndexProp] = useState<number>(activeActIndex);
+  const [prevIsOpen, setPrevIsOpen] = useState<boolean>(false);
+  const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
+  const [returnFocusTestId, setReturnFocusTestId] = useState<string | null>(null);
   const [scrollSpyActIndex, setScrollSpyActIndex] = useState<number | null>(null);
+  const [scrollRequestNonce, setScrollRequestNonce] = useState(0);
+  const wasOpenRef = useRef<boolean>(false);
+  const wasSheetOpenForScrollRef = useRef<boolean>(false);
+  const isReducedMotionRef = useRef<boolean>(isReducedMotion);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const submitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const programmaticScrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isProgrammaticScrollRef = useRef(false);
 
   useEffect(() => {
+    isReducedMotionRef.current = isReducedMotion;
+  }, [isReducedMotion]);
+
+  useEffect(() => {
     return () => {
       if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
-      if (submitTimeoutRef.current) clearTimeout(submitTimeoutRef.current);
       if (programmaticScrollTimeoutRef.current) clearTimeout(programmaticScrollTimeoutRef.current);
     };
   }, []);
+
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    setScrollSpyActIndex(null);
+    if (isOpen && typeof document !== 'undefined') {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        !active.closest('[data-testid="slide-over-inspection-sheet"]')
+      ) {
+        setReturnFocusEl(active);
+        setReturnFocusTestId(active.getAttribute('data-testid'));
+      } else {
+        setReturnFocusEl(null);
+        setReturnFocusTestId(null);
+      }
+    }
+  }
 
   if (activeActIndex !== prevActIndexProp) {
     setPrevActIndexProp(activeActIndex);
@@ -100,6 +146,8 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
       activeSubTargetId === 'global-wins'
     ) {
       setCredentialFilter(activeSubTargetId);
+    } else if (activeSubTargetId === null) {
+      setCredentialFilter('all');
     }
     const matchingLens = PERSONAL_INTEREST_LENSES.find((l) => l.id === activeSubTargetId);
     if (matchingLens) {
@@ -108,12 +156,75 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
     }
   }
 
+  // Move focus into the sheet on open and restore focus to the initiating trigger on close
+  useEffect(() => {
+    if (isOpen) {
+      wasOpenRef.current = true;
+      if (!document.querySelector('[role="dialog"]')) {
+        closeBtnRef.current?.focus();
+      }
+      const timer = setTimeout(() => {
+        if (
+          !document.querySelector('[role="dialog"]') &&
+          sheetRef.current &&
+          !sheetRef.current.contains(document.activeElement)
+        ) {
+          closeBtnRef.current?.focus();
+        }
+      }, 30);
+      return () => clearTimeout(timer);
+    }
+
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      if (isRestorableFocusTarget(returnFocusEl)) {
+        returnFocusEl.focus();
+      } else if (returnFocusTestId) {
+        const escapedId =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(returnFocusTestId)
+            : returnFocusTestId.replace(/"/g, '\\"');
+        const remounted = document.querySelector(`[data-testid="${escapedId}"]`);
+        if (isRestorableFocusTarget(remounted)) {
+          remounted.focus();
+        } else {
+          const fallback = document.querySelector('[data-testid="whisper-open-dossier-btn"]');
+          if (isRestorableFocusTarget(fallback)) {
+            fallback.focus();
+          }
+        }
+      } else if (
+        document.activeElement === document.body ||
+        sheetRef.current?.contains(document.activeElement)
+      ) {
+        const fallback = document.querySelector('[data-testid="whisper-open-dossier-btn"]');
+        if (isRestorableFocusTarget(fallback)) {
+          fallback.focus();
+        }
+      }
+    }
+    return undefined;
+  }, [isOpen, returnFocusEl, returnFocusTestId]);
+
   // Smoothly scroll ONLY the inner scroll container when opening or switching chapters
   // (never call Element.scrollIntoView, which scrolls ancestor overflow-hidden containers and clips the sticky header;
   // omit activeSubTargetId from dependencies so clicking intra-chapter filters/accordions/lenses preserves scroll position)
   useEffect(() => {
-    if (!isOpen || !scrollContainerRef.current) return;
+    void scrollRequestNonce;
     const container = scrollContainerRef.current;
+    if (!isOpen || !container) {
+      wasSheetOpenForScrollRef.current = false;
+      isProgrammaticScrollRef.current = false;
+      if (programmaticScrollTimeoutRef.current) {
+        clearTimeout(programmaticScrollTimeoutRef.current);
+        programmaticScrollTimeoutRef.current = null;
+      }
+      return undefined;
+    }
+
+    const isInitialOpen = !wasSheetOpenForScrollRef.current;
+    wasSheetOpenForScrollRef.current = true;
+
     const chapterEl = container.querySelector(
       `[data-sheet-chapter="${activeActIndex}"]`
     ) as HTMLElement | null;
@@ -122,25 +233,50 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
       const chapterRect = chapterEl.getBoundingClientRect();
       const targetTop = Math.max(
         0,
-        container.scrollTop + (chapterRect.top - containerRect.top) - 16
+        container.scrollTop + (chapterRect.top - containerRect.top) - 12
       );
       if (typeof container.scrollTo === 'function') {
+        const distancePx = Math.abs(targetTop - container.scrollTop);
+        const prefersReduced =
+          isReducedMotionRef.current ||
+          (typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches) ||
+          (typeof document !== 'undefined' &&
+            document.documentElement?.dataset?.reducedMotion === 'true');
+        const isLongJump = distancePx > Math.max(1400, container.clientHeight * 2);
+        const useInstantScroll = isInitialOpen || prefersReduced || isLongJump;
+
         isProgrammaticScrollRef.current = true;
         if (programmaticScrollTimeoutRef.current) clearTimeout(programmaticScrollTimeoutRef.current);
-        programmaticScrollTimeoutRef.current = setTimeout(() => {
+        const clearGuard = () => {
           isProgrammaticScrollRef.current = false;
-          programmaticScrollTimeoutRef.current = null;
-        }, 520);
-        const prefersReduced =
-          typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        container.scrollTo({ top: targetTop, behavior: prefersReduced ? 'auto' : 'smooth' });
+          if (programmaticScrollTimeoutRef.current) {
+            clearTimeout(programmaticScrollTimeoutRef.current);
+            programmaticScrollTimeoutRef.current = null;
+          }
+        };
+        const handleScrollEnd = () => {
+          clearGuard();
+        };
+        container.addEventListener('scrollend', handleScrollEnd, { once: true });
+        programmaticScrollTimeoutRef.current = setTimeout(
+          clearGuard,
+          useInstantScroll ? 120 : 520
+        );
+        container.scrollTo({
+          top: targetTop,
+          behavior: useInstantScroll ? 'instant' : 'smooth',
+        });
+        return () => {
+          container.removeEventListener('scrollend', handleScrollEnd);
+        };
       } else {
         container.scrollTop = targetTop;
       }
     }
-  }, [isOpen, activeActIndex]);
+    return undefined;
+  }, [isOpen, activeActIndex, scrollRequestNonce]);
 
   const handleContainerScroll = () => {
     if (!isOpen || isProgrammaticScrollRef.current || !scrollContainerRef.current) return;
@@ -167,7 +303,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (e.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"][aria-label="Mobile Navigation"]')) return;
+      if (document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
       onClose();
     };
@@ -186,8 +322,12 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
     return /World Championship|Academic|Hackathon/i.test(cred.badgeType);
   });
 
+  const highlightedActIndex = scrollSpyActIndex ?? activeActIndex;
+  const activeAct = WHISPER_ACTS[activeActIndex] ?? WHISPER_ACTS[0]!;
+  const headerAct = WHISPER_ACTS[highlightedActIndex] ?? activeAct;
+
   const activeSubTargets = SceneController.DIORAMA_SUB_TARGETS.filter(
-    (t) => t.actIndex === activeActIndex
+    (t) => t.actIndex === highlightedActIndex
   );
 
   const activeLens: PersonalInterestLens =
@@ -202,9 +342,6 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
       setFormData((prev) => ({ ...prev, message: lens.starterPrompt }));
     }
   };
-
-  const activeAct = WHISPER_ACTS[activeActIndex] ?? WHISPER_ACTS[0]!;
-  const highlightedActIndex = scrollSpyActIndex ?? activeActIndex;
 
   const handleCopyEmail = () => {
     const email = 'ziyang.ang02@gmail.com';
@@ -259,94 +396,109 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
       `Topic: ${inquirySubject}\nFrom: ${trimmedName} (${trimmedEmail})\n\nMessage:\n${trimmedMessage}`
     );
     window.location.href = `mailto:ziyang.ang02@gmail.com?subject=${subject}&body=${body}`;
-    if (submitTimeoutRef.current) clearTimeout(submitTimeoutRef.current);
-    submitTimeoutRef.current = setTimeout(() => {
-      setSubmitted(false);
-      setFormData({ name: '', email: '', message: '' });
-      submitTimeoutRef.current = null;
-    }, 3500);
   };
 
   return (
     <aside
+      ref={sheetRef}
       aria-label="3D Chapter & Prop Inspection Sheet"
       aria-hidden={!isOpen}
       inert={!isOpen}
       data-testid="slide-over-inspection-sheet"
       data-sheet-open={isOpen ? 'true' : 'false'}
       data-peek-sheet
-      className={`fixed top-[110px] bottom-[74px] sm:top-[132px] sm:bottom-[92px] right-3 sm:right-6 z-40 w-[calc(100vw-1.5rem)] sm:w-[440px] xl:w-[500px] max-w-xl rounded-3xl bg-[#12100e]/92 backdrop-blur-2xl border border-white/12 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-clip transition-all duration-300 ${
+      className={`fixed top-[122px] bottom-[calc(74px+env(safe-area-inset-bottom))] sm:top-[132px] sm:bottom-[92px] right-3 sm:right-6 z-40 w-[calc(100vw-1.5rem)] sm:w-[380px] md:w-[420px] lg:w-[440px] xl:w-[500px] max-w-xl rounded-3xl bg-[#12100e]/92 backdrop-blur-2xl border border-white/12 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-clip ${
+        isReducedMotion ? 'transition-none' : 'transition-all duration-300'
+      } ${
         isOpen
           ? 'translate-x-0 opacity-100 pointer-events-auto'
           : 'translate-x-[112%] opacity-0 pointer-events-none'
       }`}
     >
-      {/* Sticky Drawer Header: Slim Editorial Badge + Inline Chapter Switcher + Sub-Target Pills */}
-      <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 border-b border-white/10 bg-white/[0.02] space-y-2 flex-shrink-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+      {/* Sticky Drawer Header: Slim Editorial Badge + Wrapped/Inline Chapter Switcher + Sub-Target Pills */}
+      <div className="px-3.5 py-1.5 sm:px-4 sm:py-2.5 border-b border-white/10 bg-white/[0.02] space-y-1 sm:space-y-2 flex-shrink-0">
+        <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-2 gap-y-1 sm:gap-y-1.5">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <span
               aria-hidden="true"
-              className="w-2 h-2 rounded-full flex-shrink-0 transition-colors duration-300"
-              style={{ backgroundColor: activeAct.accentColor }}
+              className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                isReducedMotion ? 'transition-none' : 'transition-colors duration-300'
+              }`}
+              style={{ backgroundColor: headerAct.accentColor }}
             />
             <span
-              className="text-[10px] font-mono uppercase tracking-[0.08em] sm:tracking-[0.15em] font-semibold truncate transition-colors duration-300"
-              style={{ color: activeAct.accentColor }}
+              data-testid="sheet-header-act-badge"
+              className={`text-[10px] font-mono uppercase tracking-[0.08em] sm:tracking-[0.15em] font-semibold truncate ${
+                isReducedMotion ? 'transition-none' : 'transition-colors duration-300'
+              }`}
+              style={{ color: headerAct.accentColor }}
             >
-              {activeAct.actBadge}
+              {headerAct.actBadge}
             </span>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
-            {/* Compact Inline 01..06 Chapter Switcher */}
-            <div className="flex items-center gap-0.5 sm:gap-1" role="group" aria-label="Chapter switcher">
-              {CHAPTER_TABS.map((tab) => {
-                const isCurrent = highlightedActIndex === tab.actIndex;
-                const tabAccent = WHISPER_ACTS[tab.actIndex]?.accentColor ?? '#c8a97e';
-                return (
-                  <button
-                    key={tab.code}
-                    type="button"
-                    data-testid={`sheet-tab-act-${tab.actIndex}`}
-                    aria-pressed={isCurrent}
-                    title={`${tab.code} · ${tab.label}`}
-                    onClick={() => onSelectAct(tab.actIndex)}
-                    style={
-                      isCurrent
-                        ? {
-                            borderColor: `${tabAccent}88`,
-                            backgroundColor: `${tabAccent}1c`,
-                            color: tabAccent,
-                          }
-                        : undefined
+          {/* Compact 01..06 Chapter Switcher (Wrapped sub-row below xl so actBadge never truncates) */}
+          <div
+            className="order-3 xl:order-2 w-full xl:w-auto flex items-center justify-between xl:justify-start gap-1"
+            role="group"
+            aria-label="Chapter switcher"
+          >
+            {CHAPTER_TABS.map((tab) => {
+              const isCurrent = highlightedActIndex === tab.actIndex;
+              const tabAccent = WHISPER_ACTS[tab.actIndex]?.accentColor ?? '#c8a97e';
+              return (
+                <button
+                  key={tab.code}
+                  type="button"
+                  data-testid={`sheet-tab-act-${tab.actIndex}`}
+                  aria-pressed={isCurrent}
+                  title={`${tab.code} · ${tab.label}`}
+                  onClick={() => {
+                    setScrollSpyActIndex(null);
+                    if (tab.actIndex === activeActIndex) {
+                      setScrollRequestNonce((n) => n + 1);
                     }
-                    className={`relative inline-flex items-center justify-center min-w-[26px] min-h-[32px] sm:min-w-[30px] sm:min-h-[34px] px-1.5 py-1 rounded-md text-[10px] font-mono transition-all cursor-pointer border before:content-[''] before:absolute before:-inset-y-1.5 before:inset-x-0 ${
-                      isCurrent
-                        ? 'font-semibold'
-                        : 'bg-white/[0.03] text-[#B8B0A4] hover:text-[#F4F0EA] border-white/10'
-                    }`}
-                  >
-                    {tab.code}
-                    <span className="sr-only"> {tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              data-testid="close-inspection-sheet-btn"
-              aria-label="Close inspection sheet"
-              onClick={onClose}
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-[#D6D0C4] hover:text-[#F4F0EA] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+                    onSelectAct(tab.actIndex);
+                  }}
+                  style={
+                    isCurrent
+                      ? {
+                          borderColor: `${tabAccent}88`,
+                          backgroundColor: `${tabAccent}1c`,
+                          color: tabAccent,
+                        }
+                      : undefined
+                  }
+                  className={`relative inline-flex items-center justify-center flex-1 xl:flex-none min-w-[26px] min-h-[28px] sm:min-w-[30px] sm:min-h-[32px] xl:min-h-[34px] px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                    isReducedMotion ? 'transition-none' : 'transition-all'
+                  } cursor-pointer border before:content-[''] before:absolute before:-inset-y-1.5 xl:before:inset-y-0 before:inset-x-0 ${
+                    isCurrent
+                      ? 'font-semibold'
+                      : 'bg-white/[0.03] text-[#B8B0A4] hover:text-[#F4F0EA] border-white/10'
+                  }`}
+                >
+                  {tab.code}
+                  <span className="sr-only"> {tab.label}</span>
+                </button>
+              );
+            })}
           </div>
+
+          <button
+            ref={closeBtnRef}
+            type="button"
+            data-testid="close-inspection-sheet-btn"
+            aria-label="Close inspection sheet"
+            onClick={onClose}
+            className={`order-2 xl:order-3 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-[#D6D0C4] hover:text-[#F4F0EA] flex items-center justify-center ${
+              isReducedMotion ? 'transition-none' : 'transition-colors'
+            } cursor-pointer flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80`}
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        {/* Slim Sub-Target Switcher for the Active Act */}
+        {/* Slim Sub-Target Switcher for the Highlighted/Active Act */}
         {activeSubTargets.length > 0 && (
           <div className="flex flex-nowrap sm:flex-wrap gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {activeSubTargets.map((target) => {
@@ -357,8 +509,10 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                   type="button"
                   data-testid={`sheet-subtarget-${target.id}`}
                   aria-pressed={isSelected}
-                  onClick={() => onSelectSubTarget(activeActIndex, target.id)}
-                  className={`shrink-0 min-h-[36px] sm:min-h-[32px] inline-flex items-center px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-md text-[10px] font-mono transition-all cursor-pointer border ${
+                  onClick={() => onSelectSubTarget(highlightedActIndex, target.id)}
+                  className={`shrink-0 min-h-[28px] sm:min-h-[32px] inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-mono ${
+                    isReducedMotion ? 'transition-none' : 'transition-all'
+                  } cursor-pointer border ${
                     isSelected
                       ? 'bg-[#F4F0EA] text-[#14110f] font-semibold border-[#F4F0EA]'
                       : 'bg-white/[0.05] text-[#D6D0C4] hover:text-[#F4F0EA] border-white/10'
@@ -548,7 +702,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
               type="button"
               onClick={() => {
                 setCredentialFilter('all');
-                onSelectSubTarget(2, 'cloud-ai');
+                onSelectSubTarget(2, null);
               }}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer border ${
                 credentialFilter === 'all'
@@ -835,7 +989,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                   type="button"
                   onClick={() => handleSelectLens(lens, true)}
                   style={isSelected ? { borderColor: lens.color } : undefined}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer flex items-center gap-1.5 border ${
+                  className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer flex items-center gap-1.5 border ${
                     isSelected
                       ? 'bg-white/15 text-[#F4F0EA] font-semibold'
                       : 'bg-white/[0.04] text-[#D6D0C4] border-white/10'
@@ -917,12 +1071,9 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                 <button
                   type="button"
                   onClick={() => {
-                    if (submitTimeoutRef.current) {
-                      clearTimeout(submitTimeoutRef.current);
-                      submitTimeoutRef.current = null;
-                    }
                     setSubmitted(false);
                     setFormData({ name: '', email: '', message: '' });
+                    setFormErrors({});
                   }}
                   className="px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/15 border border-white/15 text-[11px] font-mono text-[#D6D0C4] cursor-pointer transition-colors"
                 >

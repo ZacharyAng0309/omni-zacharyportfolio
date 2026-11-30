@@ -318,4 +318,29 @@ body[data-stage-peek="true"] [data-peek-sheet][data-sheet-open="true"] {
   }
 }
 
+html[data-reduced-motion="true"] {
+  scroll-behavior: auto !important;
+}
+
+html[data-reduced-motion="true"] .animate-marquee,
+html[data-reduced-motion="true"] .animate-pulse,
+html[data-reduced-motion="true"] .hotspot-pulse-ring,
+html[data-reduced-motion="true"] .cinema-reveal,
+html[data-reduced-motion="true"] .cinema-reveal-delay-1,
+html[data-reduced-motion="true"] .cinema-reveal-delay-2 {
+  animation: none !important;
+}
+
+html[data-reduced-motion="true"] .animate-marquee {
+  transform: none !important;
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001s !important;
+}
+
 

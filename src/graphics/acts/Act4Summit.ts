@@ -4,6 +4,7 @@ import {
   createGltfLoader,
   resolveAssetUrl,
 } from '../core/gltfLoader';
+import { disposeVRAM } from '../core/Engine';
 import { assetUrl } from '../../utils/assetUrl';
 import type { InteractiveAct } from './ActBase';
 
@@ -58,6 +59,7 @@ export class Act4Summit implements InteractiveAct {
   private studioEnvMap: THREE.Texture | null = null;
   private hasRequestedLoad: boolean = false;
   private isGlbLoaded: boolean = false;
+  private isDisposed: boolean = false;
   private onModelLoaded?: () => void;
 
   constructor(options: Act4SummitOptions) {
@@ -455,20 +457,25 @@ export class Act4Summit implements InteractiveAct {
   }
 
   public ensureLoaded(): void {
-    if (this.hasRequestedLoad || typeof window === 'undefined') return;
+    if (this.isDisposed || this.hasRequestedLoad || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     this.loadSummitGLB(assetUrl('models/props/act4_summit.glb')).catch(() => {});
   }
 
   public async loadSummitGLB(url: string = assetUrl('models/props/act4_summit.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     try {
       const resolvedUrl = resolveAssetUrl(url);
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           const root = gltf.scene;
           root.name = 'Act4SummitGLB';
           root.position.set(0, -1.45, 0);
@@ -773,6 +780,7 @@ export class Act4Summit implements InteractiveAct {
   }
 
   public dispose(): void {
+    this.isDisposed = true;
     this.studioEnvMap = null;
     this.starPressPaperMesh.geometry.dispose();
     this.starPressBackingFrame.geometry.dispose();

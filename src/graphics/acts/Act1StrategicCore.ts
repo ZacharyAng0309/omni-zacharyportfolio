@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createGltfLoader, resolveAssetUrl } from '../core/gltfLoader';
+import { disposeVRAM } from '../core/Engine';
 import { assetUrl } from '../../utils/assetUrl';
 import type { InteractiveAct } from './ActBase';
 
@@ -7,6 +8,7 @@ export interface Act1StrategicCoreOptions {
   avatarRig: THREE.Group;
   materialsList: THREE.Material[];
   onModelLoaded?: () => void;
+  onExplodeStateChange?: (exploded: boolean) => void;
 }
 
 /**
@@ -80,6 +82,7 @@ export class Act1StrategicCore implements InteractiveAct {
     baseYFilament: 1.24,
   };
   private atelierAnimTime: number = 0;
+  private isDisposed: boolean = false;
   private coreFocusBoost: boolean = false;
   private hoveredPropId: string | null = null;
   private studioEnvMap: THREE.Texture | null = null;
@@ -121,9 +124,11 @@ export class Act1StrategicCore implements InteractiveAct {
   private plinthGlowMat: THREE.MeshBasicMaterial;
   private studioGlbRoot: THREE.Object3D | null = null;
   private onModelLoaded?: () => void;
+  private onExplodeStateChange?: (exploded: boolean) => void;
 
   constructor(options: Act1StrategicCoreOptions) {
     this.onModelLoaded = options.onModelLoaded;
+    this.onExplodeStateChange = options.onExplodeStateChange;
     this.avatarRig = options.avatarRig;
 
     // 1. Presentation Plinth & Glow Ring
@@ -807,13 +812,18 @@ export class Act1StrategicCore implements InteractiveAct {
   }
 
   public async loadStudioGLB(url: string = assetUrl('models/props/act1_studio.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     try {
       const resolvedUrl = resolveAssetUrl(url);
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           const root = gltf.scene;
           root.name = 'Act1StudioGLB';
           root.position.set(-0.60, -1.45, -0.02);
@@ -974,11 +984,14 @@ export class Act1StrategicCore implements InteractiveAct {
 
   public toggleExplode(): boolean {
     this.isEngineExploded = !this.isEngineExploded;
+    this.onExplodeStateChange?.(this.isEngineExploded);
     return this.isEngineExploded;
   }
 
   public setExploded(exploded: boolean): void {
+    if (this.isEngineExploded === exploded) return;
     this.isEngineExploded = exploded;
+    this.onExplodeStateChange?.(this.isEngineExploded);
   }
 
   public onPointerDown(clientX: number, clientY: number): void {
@@ -1029,7 +1042,7 @@ export class Act1StrategicCore implements InteractiveAct {
     this.plinthMesh.visible = plinthFactor > 0.001;
     this.plinthGlowRing.visible = plinthFactor > 0.001;
 
-    const clampedDelta = Math.min(delta, 0.1);
+    const clampedDelta = Number.isFinite(delta) ? Math.max(0, Math.min(delta, 0.1)) : 0;
     if (!isReducedMotion) {
       this.atelierAnimTime += clampedDelta;
     }
@@ -1231,10 +1244,20 @@ export class Act1StrategicCore implements InteractiveAct {
 
     // 2. Drag & Inertia Dynamics
     if (!this.isDragging) {
-      this.rotVelX *= 0.96;
-      this.rotVelY *= 0.96;
-      this.dragAngleX += this.rotVelX;
-      this.dragAngleY += this.rotVelY;
+      if (isReducedMotion) {
+        this.rotVelX = 0;
+        this.rotVelY = 0;
+      } else {
+        const decay = Math.exp(-3.0 * clampedDelta);
+        const prevVelX = this.rotVelX;
+        const prevVelY = this.rotVelY;
+        this.rotVelX *= decay;
+        this.rotVelY *= decay;
+        this.dragAngleX += 20 * (prevVelX - this.rotVelX);
+        this.dragAngleY += 20 * (prevVelY - this.rotVelY);
+        if (Math.abs(this.rotVelX) < 1e-5) this.rotVelX = 0;
+        if (Math.abs(this.rotVelY) < 1e-5) this.rotVelY = 0;
+      }
     }
     this.enterpriseEngineGroup.rotation.x = this.dragAngleX;
     this.enterpriseEngineGroup.rotation.y = this.dragAngleY;
@@ -1250,7 +1273,7 @@ export class Act1StrategicCore implements InteractiveAct {
       this.engineTier1.rotation.y += 0.22 * clampedDelta;
 
       // Pulse Nucleus heartbeat
-      const heartBeat = 1.0 + Math.sin(Date.now() * 0.004) * 0.18;
+      const heartBeat = 1.0 + Math.sin(this.atelierAnimTime * 4.0) * 0.18;
       this.neuralCoreInner.scale.set(heartBeat, heartBeat, heartBeat);
 
       // Animate Outer Neural Core Lattice with Vertex Noise Morphing
@@ -1259,7 +1282,7 @@ export class Act1StrategicCore implements InteractiveAct {
         const posAttr = geo.attributes.position;
         if (posAttr) {
           const orig = this.coreOriginalPositions;
-          const timeFactor = Date.now() * 0.003;
+          const timeFactor = this.atelierAnimTime * 3.0;
           for (let i = 0; i < posAttr.count; i++) {
             const i3 = i * 3;
             const ox = orig[i3 + 0] ?? 0;
@@ -1290,6 +1313,7 @@ export class Act1StrategicCore implements InteractiveAct {
   }
 
   public dispose(): void {
+    this.isDisposed = true;
     this.filamentGlowMats = [];
     this.dossierMetallicMats = [];
     for (const mat of this.clonedGlbMats) {

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as THREE from 'three';
 
 const glbSceneMap = new Map<string, THREE.Group>();
+const deferredGlbCallbacks: Array<{ url: string; onLoad: (gltf: { scene: THREE.Group }) => void }> = [];
+let deferGlbLoads = false;
 
 vi.mock('../graphics/core/gltfLoader', async () => {
   const actual = await vi.importActual<typeof import('../graphics/core/gltfLoader')>(
@@ -11,6 +13,10 @@ vi.mock('../graphics/core/gltfLoader', async () => {
     ...actual,
     createGltfLoader: vi.fn(async () => ({
       load: (url: string, onLoad: (gltf: { scene: THREE.Group }) => void) => {
+        if (deferGlbLoads) {
+          deferredGlbCallbacks.push({ url, onLoad });
+          return;
+        }
         for (const [key, scene] of glbSceneMap.entries()) {
           if (url.includes(key)) {
             onLoad({ scene });
@@ -399,5 +405,104 @@ describe('Act1..Act6 interactive props, GLB material isolation & hover cues', ()
     expect(dispatchMat.emissive.getHex()).toBe(0x000000);
 
     act6.dispose();
+  });
+
+  it('disposes deferred async GLB scenes via disposeVRAM when Acts 1..6 are disposed before load resolves (REF-12)', async () => {
+    deferGlbLoads = true;
+    deferredGlbCallbacks.length = 0;
+
+    const createSpiedGlbScene = () => {
+      const group = new THREE.Group();
+      const geo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+      const tex = new THREE.Texture();
+      const mat = new THREE.MeshStandardMaterial({ map: tex });
+      const mesh = new THREE.Mesh(geo, mat);
+      group.add(mesh);
+      return {
+        group,
+        geoSpy: vi.spyOn(geo, 'dispose'),
+        matSpy: vi.spyOn(mat, 'dispose'),
+        texSpy: vi.spyOn(tex, 'dispose'),
+      };
+    };
+
+    try {
+      const scene = new THREE.Scene();
+      const avatarRig = new THREE.Group();
+      const mats: THREE.Material[] = [];
+
+      const act1 = new Act1StrategicCore({ avatarRig, materialsList: mats });
+      const act2 = new Act2Academy({ scene, materialsList: mats });
+      const act3 = new Act3Crucible({ scene, materialsList: mats });
+      const act4 = new Act4Summit({ scene, materialsList: mats });
+      const act5 = new Act5Frontier({ scene, materialsList: mats });
+      const act6 = new Act6HorizonGateway({ scene, materialsList: mats });
+
+      act2.ensureLoaded();
+      act3.ensureLoaded();
+      act4.ensureLoaded();
+      act5.ensureLoaded();
+      act6.ensureLoaded();
+
+      // Allow createGltfLoader() microtasks to register loader.load callbacks
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(deferredGlbCallbacks.length).toBe(6);
+
+      act1.dispose();
+      act2.dispose();
+      act3.dispose();
+      act4.dispose();
+      act5.dispose();
+      act6.dispose();
+
+      const spiedScenes = deferredGlbCallbacks.map((entry) => {
+        const spied = createSpiedGlbScene();
+        entry.onLoad({ scene: spied.group });
+        return spied;
+      });
+
+      for (const spied of spiedScenes) {
+        expect(spied.geoSpy).toHaveBeenCalledTimes(1);
+        expect(spied.matSpy).toHaveBeenCalledTimes(1);
+        expect(spied.texSpy).toHaveBeenCalledTimes(1);
+      }
+      expect(act1.getStudioGroup().getObjectByName('Act1StudioGLB')).toBeUndefined();
+      expect(act2.getAcademyGroup().getObjectByName('Act2AcademyGLB')).toBeUndefined();
+      expect(act3.getCrucibleGroup().getObjectByName('Act3CrucibleGLB')).toBeUndefined();
+      expect(act4.getSummitGroup().getObjectByName('Act4SummitGLB')).toBeUndefined();
+      expect(act5.getFrontierGroup().getObjectByName('Act5FrontierGLB')).toBeUndefined();
+      expect(act6.getHorizonGroup().getObjectByName('Act6HorizonGLB')).toBeUndefined();
+    } finally {
+      deferGlbLoads = false;
+      deferredGlbCallbacks.length = 0;
+    }
+  });
+
+  it('expires Act3Crucible badge surge deterministically via delta without advancing Date.now() (REF-14)', () => {
+    const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      const scene = new THREE.Scene();
+      const act3 = new Act3Crucible({ scene, materialsList: [] });
+      act3.triggerBadgeSurge(3.0);
+      expect(act3.getBadgeSurgeUntil()).toBe(3.0);
+      expect(act3.isBadgeSurging()).toBe(true);
+
+      act3.update(1.0, false);
+      expect(act3.getBadgeSurgeUntil()).toBeCloseTo(2.0, 5);
+      expect(act3.isBadgeSurging()).toBe(true);
+
+      act3.update(1.0, false);
+      expect(act3.getBadgeSurgeUntil()).toBeCloseTo(1.0, 5);
+      expect(act3.isBadgeSurging()).toBe(true);
+
+      act3.update(1.0, false);
+      expect(act3.getBadgeSurgeUntil()).toBe(0);
+      expect(act3.isBadgeSurging()).toBe(false);
+
+      act3.dispose();
+    } finally {
+      dateNowSpy.mockRestore();
+    }
   });
 });

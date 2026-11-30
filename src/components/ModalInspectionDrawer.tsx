@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 
 interface ModalInspectionDrawerProps {
   isOpen: boolean;
@@ -8,20 +9,6 @@ interface ModalInspectionDrawerProps {
   subtitle?: string;
   children: React.ReactNode;
 }
-
-let activeDrawersCount = 0;
-
-const lockBodyScroll = () => {
-  activeDrawersCount++;
-  document.body.style.overflow = 'hidden';
-};
-
-const unlockBodyScroll = () => {
-  activeDrawersCount = Math.max(0, activeDrawersCount - 1);
-  if (activeDrawersCount === 0) {
-    document.body.style.overflow = '';
-  }
-};
 
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled])',
@@ -39,6 +26,7 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
   subtitle,
   children,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -46,7 +34,7 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
   useEffect(() => {
     if (isOpen) {
       previousFocusRef.current = document.activeElement as HTMLElement | null;
-      lockBodyScroll();
+      const releaseScrollLock = acquireBodyScrollLock();
 
       // Focus close button on open immediately (WCAG 2.2 AA) with fallback
       if (closeBtnRef.current) {
@@ -59,8 +47,15 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
       }, 30);
 
       const handleKeyDown = (e: KeyboardEvent) => {
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        const topDialog = dialogs[dialogs.length - 1];
+        if (topDialog && topDialog !== dialogRef.current) return;
+
         if (e.key === 'Escape') {
+          if (e.defaultPrevented) return;
           e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
           onClose();
           return;
         }
@@ -102,16 +97,17 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
         }
       };
 
-      window.addEventListener('keydown', handleKeyDown);
+      window.addEventListener('keydown', handleKeyDown, true);
 
       return () => {
         clearTimeout(timer);
-        unlockBodyScroll();
-        window.removeEventListener('keydown', handleKeyDown);
+        releaseScrollLock();
+        window.removeEventListener('keydown', handleKeyDown, true);
         if (
           previousFocusRef.current &&
           typeof previousFocusRef.current.focus === 'function' &&
-          document.body.contains(previousFocusRef.current)
+          document.body.contains(previousFocusRef.current) &&
+          !previousFocusRef.current.closest('[inert]')
         ) {
           previousFocusRef.current.focus();
         }
@@ -123,6 +119,7 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={title}

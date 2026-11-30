@@ -10,7 +10,7 @@
 A high-performance scrollytelling personal portfolio built with **React 19**, **Three.js WebGL**, and **Tailwind CSS**. Designed to bridge spatial 3D presence with ultra-responsive executive readability.
 
 ### Key Features
-- **High-Fidelity 3D Avatar**: Lightweight rigged humanoid model (`Asian_M_3_Busi.glb`, 1.74 MB) with dynamic cursor gaze tracking, sinus spine breathing oscillation, and procedurally attached titanium wireframe glasses.
+- **High-Fidelity 3D Avatar**: Rigged Pixar-anime likeness companion (`zachary_companion.glb`, `v4.3`, `1.55 MB` with `EXT_meshopt_compression`, `41,367` tris, `19` bones, `7` slotted NLA clips, `4` rest-zero facial morphs) featuring dynamic cursor gaze tracking, contrapposto idle breathing, and integrated titanium spectacles.
 - **Interactive Scrollytelling Choreography**: Smooth waypoint-interpolated camera transitions across 6 thematic acts.
 - **Collapsible Architecture Deep Dives**: Expandable accordions for 5 flagship enterprise & AI case studies (*Hireti*, *ChronoAI*, *Soft Space Payment Platform*, *Petronas PIES*, *GDSC Bot*).
 - **Verified National Press Vault**: Full citations with transcripts and canonical links from *The Star* ("To the Land of the Alps, we go!"), *APU Media News*, and *EasyUni*.
@@ -24,8 +24,8 @@ A high-performance scrollytelling personal portfolio built with **React 19**, **
 - **3D Graphics Engine**: Three.js (r186) + GLTFLoader
 - **Styling**: Tailwind CSS v4 + Lucide Icons
 - **Build & Bundler**: Vite v8 + Rolldown engine
-- **Code Quality**: Oxlint (0 warnings, 0 errors across all 21 source files)
-- **Deployment**: GitHub Pages via automated GitHub Actions CI/CD (`.github/workflows/deploy.yml`)
+- **Code Quality & Testing**: Oxlint (`npm run lint`) + Vitest across 20 active test suites (`npm test`, including Chromium CDP visual regression)
+- **Deployment**: GitHub Pages via manual `workflow_dispatch` GitHub Actions workflow (`.github/workflows/deploy.yml`)
 
 ---
 
@@ -40,6 +40,9 @@ npm run dev
 
 # Run static analysis
 npm run lint
+
+# Run unit, integration & CDP visual test suites
+npm test
 
 # Build for production
 npm run build

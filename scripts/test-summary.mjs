@@ -32,26 +32,14 @@ const SUITE_DESCRIPTIONS = {
     'Canonical Vite asset URL resolution across dev and subpath builds',
   'RapidInteractionsStress.test.tsx':
     '50+ rapid-interaction clicks across motion toggle, mobile nav, DiegeticHotspotLayer, SlideOverInspectionSheet & modals',
-  'HeroSection.test.tsx':
-    'Editorial headline, benchmark bar, reduced-motion palette & executive keynote dossier',
   'NavbarHUD.test.tsx':
     'Floating island HUD dock, 6-act nav items, aria-current/aria-pressed, mobile focus trap & Escape dismissal',
   'CinemaTimelineHUD.test.tsx':
     'Interactive 6-act cinema timeline scrubber, 24fps SMPTE timecode, live FOV telemetry, chapter preview & keyboard scrubbing',
   'M3HudComponents.test.tsx':
     'WhisperStageHUD companion state cue, DiegeticHotspotLayer hit-slop/flip, SpatialStageControlDock & SlideOverInspectionSheet validation',
-  'CareerTimelineSection.test.tsx':
-    'Act 02 career milestones rendering, expand/collapse details & rapid toggle resilience',
-  'AISolutionsSection.test.tsx':
-    'Act 05 flagship case studies, inspect drawer callbacks & Exploded Strata event dispatch',
-  'CredentialVaultSection.test.tsx':
-    'Act 03 credential rendering, category filter pills & HTTPS verification links',
   'ModalInspectionDrawer.test.tsx':
     'WCAG 2.2 AA focus trapping & recovery, ESC/backdrop dismissal, CaseStudyModal & PressModal',
-  'ActionCenterSection.test.tsx':
-    'Executive mailto/CV/LinkedIn/GitHub links, dispatch confirmation & clipboard copy/fallback',
-  'SummitSection.test.tsx':
-    'Act 04 Summit championship narrative, Trophy Proof modal trigger & The Star press citations',
   'ExternalLinksIntegrity.test.tsx':
     'HTTPS enforcement, canonical The Star / ACM SIGCHI / APU URLs & credential link integrity',
   'App.test.tsx':

@@ -192,10 +192,12 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       await send('Page.addScriptToEvaluateOnNewDocument', {
         source: `
           const origMatchMedia = window.matchMedia;
+          window.__origMatchMedia = origMatchMedia;
+          window.__cdpForceReducedMotion = true;
           window.matchMedia = function(q) {
             if (q && q.includes('prefers-reduced-motion')) {
               return {
-                matches: true,
+                matches: window.__cdpForceReducedMotion !== false,
                 media: q,
                 onchange: null,
                 addListener: () => {},
@@ -210,6 +212,9 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         `,
       });
     } catch {}
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: 'window.__ENABLE_SCENE_DEBUG__ = true;',
+    });
     await send('Page.navigate', { url: targetUrl });
 
     // Wait until document.body.dataset.threeSceneReady === 'true' and at least 30 WebGL frames settled (AC-VISUAL-02)
@@ -647,11 +652,25 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         const btn = document.querySelector('[data-testid="trigger-3d-gesture-btn"]');
         if (btn) btn.click();
         await new Promise((r) => setTimeout(r, 120));
+        const act1After = sc.isEngineExplodedState();
+        const act5After = sc.isFrontierStrataExplodedState();
+        const afterLabel = btn?.textContent?.trim() ?? null;
+        const afterPressed = btn?.getAttribute('aria-pressed') ?? null;
+        if (btn) btn.click();
+        await new Promise((r) => setTimeout(r, 120));
+        const act5Collapsed = sc.isFrontierStrataExplodedState();
+        const collapsedLabel = btn?.textContent?.trim() ?? null;
+        const collapsedPressed = btn?.getAttribute('aria-pressed') ?? null;
         return {
           act1Before,
           act5Before,
-          act1After: sc.isEngineExplodedState(),
-          act5After: sc.isFrontierStrataExplodedState(),
+          act1After,
+          act5After,
+          afterLabel,
+          afterPressed,
+          act5Collapsed,
+          collapsedLabel,
+          collapsedPressed,
         };
       })()`,
       returnByValue: true,
@@ -672,6 +691,9 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         const dock = document.querySelector('[data-testid="spatial-stage-control-dock"]');
         const openState = sheet ? sheet.getAttribute('data-sheet-open') : null;
         const activePose = sc.getCurrentPoseAction();
+        const dockBtn = document.querySelector('[data-testid="trigger-3d-gesture-btn"]');
+        const dockLabelAfterStrategy = dockBtn?.textContent?.trim() ?? null;
+        const dockPressedAfterStrategy = dockBtn?.getAttribute('aria-pressed') ?? null;
 
         const closeBtn = document.querySelector('[data-testid="close-inspection-sheet-btn"]');
         const navEl = document.querySelector('header nav');
@@ -930,6 +952,17 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         window.dispatchEvent(new Event('scroll'));
         await new Promise((r) => setTimeout(r, 80));
         const resetPose = sc.getCurrentPoseAction();
+        await new Promise((r) => setTimeout(r, 120));
+        const dockBtnAct1 = document.querySelector('[data-testid="trigger-3d-gesture-btn"]');
+        if (dockBtnAct1) dockBtnAct1.click();
+        await new Promise((r) => setTimeout(r, 120));
+        const dockLabelOnExpand = dockBtnAct1?.textContent?.trim() ?? null;
+        const dockPressedOnExpand = dockBtnAct1?.getAttribute('aria-pressed') ?? null;
+        if (dockBtnAct1) dockBtnAct1.click();
+        await new Promise((r) => setTimeout(r, 120));
+        const dockLabelOnCollapse = dockBtnAct1?.textContent?.trim() ?? null;
+        const dockPressedOnCollapse = dockBtnAct1?.getAttribute('aria-pressed') ?? null;
+        const act1CollapsedViaDock = !sc.isEngineExplodedState();
 
         const hasGltfAvatarOnStage = Boolean(sc.getAvatarRig()?.getObjectByName('GLTFRealisticAvatar'));
         const stylizedRigVisible = sc.getStylizedRig().group.visible;
@@ -978,6 +1011,13 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
           openState,
           activePose,
           resetPose,
+          dockLabelAfterStrategy,
+          dockPressedAfterStrategy,
+          dockLabelOnExpand,
+          dockPressedOnExpand,
+          dockLabelOnCollapse,
+          dockPressedOnCollapse,
+          act1CollapsedViaDock,
           hasGltfAvatarOnStage,
           stylizedRigVisible,
           architecturalCenterpieceMode,
@@ -1057,6 +1097,8 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
           minHeadClearancePx = Math.min(minHeadClearancePx, crownPxY - (timeline ? timeline.bottom : 124));
         }
         sc.clearSubTargetFocus();
+        sc.triggerSceneAction('explode_strata', { section: 'hero', exploded: false, immediate: true });
+        for (let i = 0; i < 6; i++) sc.animateTick(0.016);
         return {
           navBottom: nav ? nav.bottom : null,
           navHeight: nav ? nav.height : null,
@@ -1149,10 +1191,17 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         const dock = document.querySelector('[data-testid="spatial-stage-control-dock"]');
         const hudRect = hud ? hud.getBoundingClientRect() : null;
         const dockRect = dock ? dock.getBoundingClientRect() : null;
+        const pillGroupRect = document
+          .querySelector('[aria-label="3D Scene Sub-Target Switcher"]')
+          ?.getBoundingClientRect();
         const subTargetPills = Array.from(document.querySelectorAll('[data-testid^="whisper-subtarget-"]'));
-        const maxPillRight = subTargetPills.length > 0
-          ? Math.max(...subTargetPills.map((el) => el.getBoundingClientRect().right))
-          : 0;
+        const maxPillRight =
+          pillGroupRect && subTargetPills.length > 0
+            ? Math.min(
+                pillGroupRect.right,
+                Math.max(...subTargetPills.map((el) => el.getBoundingClientRect().right))
+              )
+            : 0;
         document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
         await waitRaf(6);
         const sheet = document.querySelector('[data-testid="slide-over-inspection-sheet"]')?.getBoundingClientRect();
@@ -1434,6 +1483,8 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         window.scrollTo({ top: 0, behavior: 'instant' });
         window.dispatchEvent(new Event('scroll'));
         await new Promise((r) => setTimeout(r, 80));
+        sc.triggerSceneAction('explode_strata', { section: 'hero', exploded: false, immediate: true });
+        for (let i = 0; i < 6; i++) sc.animateTick(0.016);
 
         const root = sc.getAvatarRig()?.getObjectByName('Act1StudioGLB');
         const t1 = root?.getObjectByName('Prop_Blueprint_Tier1');
@@ -1475,6 +1526,534 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
     await send('Runtime.evaluate', {
       expression: `(() => {
         document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+      })()`,
+    });
+    await settleRenderFrames(4);
+
+    // 4. Wave 2 Expanded Responsive Matrix (REF-05, REF-06, REF-08, REF-09, REF-10)
+    const responsiveMatrixMetrics: {
+      ref05: Array<{ w: number; h: number; whisperRight: number; whisperBottom: number; dockLeft: number; dockTop: number; nonOverlapping: boolean }>;
+      ref08: Array<{ w: number; h: number; pinCount: number; expandedLabelCount: number; intersections: number; details: string[] }>;
+      ref09: Array<{ section: string; sheetOpen: boolean; overlapCount: number; minBottomMarginPx: number | null }>;
+      ref10: Array<{ w: number; h: number; label: string; hudHeight: number; hudTop: number; hudBottom: number; dockTop: number; maxHotspotBottomPx: number; scrollWidth: number }>;
+      ref06: { sheetTop: number; act6Top: number; deltaFromSheetTop: number } | null;
+    } = {
+      ref05: [],
+      ref08: [],
+      ref09: [],
+      ref10: [],
+      ref06: null,
+    };
+
+    const setCdpViewport = async (w: number, h: number, mobile: boolean) => {
+      await send('Emulation.setDeviceMetricsOverride', {
+        width: w,
+        height: h,
+        deviceScaleFactor: mobile ? 2 : 1,
+        mobile,
+      });
+      await send('Runtime.evaluate', {
+        awaitPromise: true,
+        expression: `(async () => {
+          const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+          window.dispatchEvent(new Event('resize'));
+          await waitRaf(6);
+        })()`,
+      });
+    };
+
+    // REF-05: 640x800, 768x1024, 862x900 (sheet closed)
+    for (const [w, h] of [[640, 800], [768, 1024], [862, 900]] as const) {
+      await setCdpViewport(w, h, false);
+      const res = await send('Runtime.evaluate', {
+        awaitPromise: true,
+        expression: `(async () => {
+          const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          window.dispatchEvent(new Event('scroll'));
+          await waitRaf(6);
+          const whisper = document.querySelector('[data-testid="whisper-stage-hud"]')?.getBoundingClientRect();
+          const dock = document.querySelector('[data-testid="spatial-stage-control-dock"]')?.getBoundingClientRect();
+          if (!whisper || !dock) return null;
+          return {
+            w: ${w},
+            h: ${h},
+            whisperRight: whisper.right,
+            whisperBottom: whisper.bottom,
+            dockLeft: dock.left,
+            dockTop: dock.top,
+            nonOverlapping: whisper.right <= dock.left || whisper.bottom <= dock.top,
+          };
+        })()`,
+        returnByValue: true,
+      });
+      if (res?.result?.value) responsiveMatrixMetrics.ref05.push(res.result.value);
+    }
+
+    // REF-08: 862x700 & 1024x640 landscape (sheet open, pins + expanded label pills vs sheetRect)
+    for (const [w, h] of [[862, 700], [1024, 640]] as const) {
+      await setCdpViewport(w, h, false);
+      const res = await send('Runtime.evaluate', {
+        awaitPromise: true,
+        expression: `(async () => {
+          const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          window.dispatchEvent(new Event('scroll'));
+          await waitRaf(4);
+          document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+          await new Promise((r) => setTimeout(r, 380));
+          document.querySelector('[data-testid="sheet-subtarget-optical-core"]')?.click();
+          await waitRaf(6);
+          const sheet = document.querySelector('[data-testid="slide-over-inspection-sheet"]')?.getBoundingClientRect();
+          const pins = Array.from(document.querySelectorAll('button[data-testid^="diegetic-hotspot-"]'));
+          const rectsIntersect = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          let intersections = 0;
+          let expandedLabelCount = 0;
+          const details = [];
+          if (sheet) {
+            for (const pin of pins) {
+              const id = pin.getAttribute('data-testid');
+              const pr = pin.getBoundingClientRect();
+              if (rectsIntersect(pr, sheet)) {
+                intersections++;
+                details.push('pin:' + id + ':' + JSON.stringify({ pr: { l: pr.left, r: pr.right }, sheetL: sheet.left }));
+              }
+              const label = pin.querySelector(':scope > span.pointer-events-none');
+              if (label) {
+                const lr = label.getBoundingClientRect();
+                const op = parseFloat(getComputedStyle(label).opacity || '0');
+                if (lr.width > 4 && op > 0.05) {
+                  expandedLabelCount++;
+                  if (rectsIntersect(lr, sheet)) {
+                    intersections++;
+                    details.push('label:' + id + ':' + JSON.stringify({ lr: { l: lr.left, r: lr.right }, sheetL: sheet.left, maxW: label.style.getPropertyValue('--hotspot-label-max') }));
+                  }
+                }
+              }
+            }
+          }
+          document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+          await new Promise((r) => setTimeout(r, 380));
+          window.__sceneController?.clearSubTargetFocus?.();
+          await waitRaf(4);
+          return {
+            w: ${w},
+            h: ${h},
+            pinCount: pins.length,
+            expandedLabelCount,
+            intersections,
+            details,
+          };
+        })()`,
+        returnByValue: true,
+      });
+      if (res?.result?.value) responsiveMatrixMetrics.ref08.push(res.result.value);
+    }
+
+    // REF-09: 1024x900 all 6 acts (sheet closed & sheet open)
+    await setCdpViewport(1024, 900, false);
+    const ref09Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        const rectsIntersect = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        const sections = ['hero', 'timeline', 'vault', 'summit', 'ai-solutions', 'contact'];
+        const out = [];
+        for (const secId of sections) {
+          const el = document.getElementById(secId);
+          const targetTop = el ? el.offsetTop : 0;
+          window.scrollTo({ top: targetTop, behavior: 'instant' });
+          window.dispatchEvent(new Event('scroll'));
+          await waitRaf(4);
+          sc?.animateTick?.(0.016);
+          await waitRaf(4);
+
+          for (const openSheet of [false, true]) {
+            if (openSheet) {
+              document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+              await new Promise((r) => setTimeout(r, 380));
+              await waitRaf(4);
+            }
+            const whisper = document.querySelector('[data-testid="whisper-stage-hud"]')?.getBoundingClientRect();
+            const pins = Array.from(document.querySelectorAll('button[data-testid^="diegetic-hotspot-"]'));
+            let overlapCount = 0;
+            let minBottomMarginPx = null;
+            if (whisper) {
+              for (const pin of pins) {
+                const pr = pin.getBoundingClientRect();
+                if (rectsIntersect(pr, whisper)) overlapCount++;
+                if (pr.right > whisper.left - 16 && pr.left < whisper.right + 16) {
+                  const margin = whisper.top - pr.bottom;
+                  minBottomMarginPx = minBottomMarginPx === null ? margin : Math.min(minBottomMarginPx, margin);
+                }
+                const label = pin.querySelector(':scope > span.pointer-events-none');
+                if (label) {
+                  const lr = label.getBoundingClientRect();
+                  const op = parseFloat(getComputedStyle(label).opacity || '0');
+                  if (lr.width > 4 && op > 0.05 && rectsIntersect(lr, whisper)) {
+                    overlapCount++;
+                  }
+                }
+              }
+            }
+            out.push({ section: secId, sheetOpen: openSheet, overlapCount, minBottomMarginPx });
+            if (openSheet) {
+              document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+              await new Promise((r) => setTimeout(r, 380));
+              await waitRaf(4);
+            }
+          }
+        }
+        return out;
+      })()`,
+      returnByValue: true,
+    });
+    if (Array.isArray(ref09Res?.result?.value)) {
+      responsiveMatrixMetrics.ref09.push(...ref09Res.result.value);
+    }
+
+    // REF-10: 375x812 (all 6 acts + corridor transit) & 320x568 (all 6 acts)
+    for (const [w, h, includeTransit] of [[375, 812, true], [320, 568, false]] as const) {
+      await setCdpViewport(w, h, true);
+      const res = await send('Runtime.evaluate', {
+        awaitPromise: true,
+        expression: `(async () => {
+          const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+          const sc = window.__sceneController;
+          const sections = ['hero', 'timeline', 'vault', 'summit', 'ai-solutions', 'contact'];
+          const stops = sections.map((id) => ({
+            label: id,
+            top: document.getElementById(id)?.offsetTop ?? 0,
+          }));
+          if (${includeTransit}) {
+            const tlTop = document.getElementById('timeline')?.offsetTop ?? 900;
+            stops.push({ label: 'corridor-transit', top: Math.round(tlTop * 0.55) });
+          }
+          const out = [];
+          for (const stop of stops) {
+            window.scrollTo({ top: stop.top, behavior: 'instant' });
+            window.dispatchEvent(new Event('scroll'));
+            await waitRaf(4);
+            sc?.animateTick?.(0.016);
+            await waitRaf(4);
+            const whisper = document.querySelector('[data-testid="whisper-stage-hud"]')?.getBoundingClientRect();
+            const dock = document.querySelector('[data-testid="spatial-stage-control-dock"]')?.getBoundingClientRect();
+            const pins = Array.from(document.querySelectorAll('button[data-testid^="diegetic-hotspot-"]')).map((el) => el.getBoundingClientRect());
+            const maxHotspotBottomPx = pins.length > 0 ? Math.max(...pins.map((r) => r.bottom)) : 0;
+            out.push({
+              w: ${w},
+              h: ${h},
+              label: stop.label,
+              hudHeight: whisper ? whisper.height : 999,
+              hudTop: whisper ? whisper.top : 0,
+              hudBottom: whisper ? whisper.bottom : 999,
+              dockTop: dock ? dock.top : 0,
+              maxHotspotBottomPx,
+              scrollWidth: document.documentElement.scrollWidth,
+            });
+          }
+          return out;
+        })()`,
+        returnByValue: true,
+      });
+      if (Array.isArray(res?.result?.value)) {
+        responsiveMatrixMetrics.ref10.push(...res.result.value);
+      }
+    }
+
+    // REF-06: 375x812 Act 06 direct sheet open with prefers-reduced-motion: no-preference
+    await setCdpViewport(375, 812, true);
+    const ref06Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        window.__cdpForceReducedMotion = false;
+        sc?.setReducedMotion?.(false);
+        const contactTop = document.getElementById('contact')?.offsetTop ?? document.documentElement.scrollHeight;
+        window.scrollTo({ top: contactTop, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        await waitRaf(4);
+        sc?.animateTick?.(0.016);
+        await waitRaf(4);
+        document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 380));
+        await waitRaf(4);
+        const sheetRect = document.querySelector('[data-testid="slide-over-inspection-sheet"]')?.getBoundingClientRect();
+        const act6Rect = document.querySelector('[data-sheet-chapter="5"]')?.getBoundingClientRect();
+        document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 380));
+        window.__cdpForceReducedMotion = true;
+        sc?.setReducedMotion?.(true);
+        if (!sheetRect || !act6Rect) return null;
+        return {
+          sheetTop: sheetRect.top,
+          act6Top: act6Rect.top,
+          deltaFromSheetTop: act6Rect.top - sheetRect.top,
+        };
+      })()`,
+      returnByValue: true,
+    });
+    responsiveMatrixMetrics.ref06 = ref06Res?.result?.value ?? null;
+
+    // 4b. Wave 3 CDP Checks: REF-16 (320x568), REF-17 (375x812 & 862x900), REF-13 (375x812), REF-15 (1280x800), REF-19 (1280x800)
+    interface Wave3Metrics {
+      ref16: {
+        chapterCount: number;
+        maxOverlapPx: number;
+        trackHeight: number;
+        scrollProgressBefore: number;
+        scrollProgressAfterScrub: number;
+        scrollYAfterScrub: number;
+      } | null;
+      ref17: Array<{
+        w: number;
+        h: number;
+        sheetWidth: number;
+        act1BadgeText: string;
+        act1BadgeScrollW: number;
+        act1BadgeClientW: number;
+        act6LensHeights: number[];
+        act3BadgeText: string;
+        act3BadgeScrollW: number;
+        act3BadgeClientW: number;
+        act3SubTargetIds: string[];
+        act4BadgeScrollW: number;
+        act4BadgeClientW: number;
+      }>;
+      ref13: {
+        rigScaleX: number;
+        studioWorldScaleX: number | null;
+        starPressLookAtX: number;
+        anchorX: number | null;
+      } | null;
+      ref15: {
+        datasetBefore: string | null;
+        pulseCountBefore: number;
+        sampleAnimBefore: string | null;
+        datasetAfterReduce: string | null;
+        pulseCountAfterReduce: number;
+        animatePulseCountAfterReduce: number;
+        probePulseAnimDuringReduce: string | null;
+        probeAnimatePulseAnimDuringReduce: string | null;
+        datasetAfterReEnable: string | null;
+      } | null;
+      ref19: {
+        clipBefore: string | null;
+        stateBefore: string;
+        clipDuringPulse: string | null;
+        stateDuringPulse: string;
+        clipAfterPulse: string | null;
+        stateAfterPulse: string;
+      } | null;
+    }
+
+    const wave3Metrics: Wave3Metrics = {
+      ref16: null,
+      ref17: [],
+      ref13: null,
+      ref15: null,
+      ref19: null,
+    };
+
+    // REF-16: 320x568 CinemaTimelineHUD 0px chapter overlap & >=28px scrub hitbox (8px off-center)
+    await setCdpViewport(320, 568, true);
+    const ref16Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        await waitRaf(4);
+        sc?.animateTick?.(0.016);
+
+        const chapterButtons = Array.from(document.querySelectorAll('button[data-testid^="timeline-chapter-"]'));
+        const rects = chapterButtons.map((btn) => btn.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+        let maxOverlapPx = -Infinity;
+        for (let i = 0; i < rects.length - 1; i++) {
+          const overlap = rects[i].right - rects[i + 1].left;
+          if (overlap > maxOverlapPx) maxOverlapPx = overlap;
+        }
+
+        const track = document.querySelector('[data-testid="cinema-timeline-track"]');
+        const tr = track?.getBoundingClientRect();
+        const scrollProgressBefore = sc?.getScrollProgress?.() ?? 0;
+        let scrollProgressAfterScrub = scrollProgressBefore;
+        let scrollYAfterScrub = window.scrollY;
+        if (track && tr) {
+          const clientX = tr.left + tr.width * 0.65;
+          const clientY = tr.top + tr.height / 2 + 8;
+          track.dispatchEvent(new PointerEvent('pointerdown', { clientX, clientY, pointerId: 21, bubbles: true }));
+          track.dispatchEvent(new PointerEvent('pointermove', { clientX: clientX + 2, clientY, pointerId: 21, bubbles: true }));
+          track.dispatchEvent(new PointerEvent('pointerup', { clientX: clientX + 2, clientY, pointerId: 21, bubbles: true }));
+          await new Promise((r) => setTimeout(r, 120));
+          await waitRaf(4);
+          scrollProgressAfterScrub = sc?.getScrollProgress?.() ?? 0;
+          scrollYAfterScrub = window.scrollY;
+        }
+
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        await waitRaf(4);
+        return {
+          chapterCount: rects.length,
+          maxOverlapPx,
+          trackHeight: tr ? tr.height : 0,
+          scrollProgressBefore,
+          scrollProgressAfterScrub,
+          scrollYAfterScrub,
+        };
+      })()`,
+      returnByValue: true,
+    });
+    wave3Metrics.ref16 = (ref16Res?.result?.value as Wave3Metrics['ref16']) ?? null;
+
+    // REF-17: 375x812 & 862x900 SlideOverInspectionSheet scroll-spy sync, no truncation, 36px lens pills, 420px md width
+    for (const [w, h, mobile] of [[375, 812, true], [862, 900, false]] as const) {
+      await setCdpViewport(w, h, mobile);
+      const ref17Res = await send('Runtime.evaluate', {
+        awaitPromise: true,
+        expression: `(async () => {
+          const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          window.dispatchEvent(new Event('scroll'));
+          await waitRaf(4);
+
+          document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+          await new Promise((r) => setTimeout(r, 420));
+          await waitRaf(4);
+
+          const sheet = document.querySelector('[data-testid="slide-over-inspection-sheet"]');
+          const sheetWidth = sheet ? sheet.getBoundingClientRect().width : 0;
+          const badge = document.querySelector('[data-testid="sheet-header-act-badge"]');
+          const act1BadgeText = badge?.textContent?.trim() ?? '';
+          const act1BadgeScrollW = badge ? badge.scrollWidth : 0;
+          const act1BadgeClientW = badge ? badge.clientWidth : 0;
+
+          const lensButtons = Array.from(document.querySelectorAll('[data-sheet-chapter="5"] > div.flex.flex-wrap > button'));
+          const act6LensHeights = lensButtons.map((b) => b.getBoundingClientRect().height);
+
+          const scrollBody = sheet?.querySelector(':scope > div.overflow-y-auto');
+          const ch2 = scrollBody?.querySelector('[data-sheet-chapter="2"]');
+          if (scrollBody && ch2) {
+            const bodyRect = scrollBody.getBoundingClientRect();
+            const ch2Rect = ch2.getBoundingClientRect();
+            scrollBody.scrollTo({
+              top: scrollBody.scrollTop + (ch2Rect.top - bodyRect.top) + 4,
+              behavior: 'instant',
+            });
+            scrollBody.dispatchEvent(new Event('scroll'));
+            await waitRaf(6);
+            await new Promise((r) => setTimeout(r, 80));
+          }
+
+          const badgeAfterCh2 = document.querySelector('[data-testid="sheet-header-act-badge"]');
+          const act3BadgeText = badgeAfterCh2?.textContent?.trim() ?? '';
+          const act3BadgeScrollW = badgeAfterCh2 ? badgeAfterCh2.scrollWidth : 0;
+          const act3BadgeClientW = badgeAfterCh2 ? badgeAfterCh2.clientWidth : 0;
+          const act3SubTargetIds = Array.from(document.querySelectorAll('[data-testid^="sheet-subtarget-"]'))
+            .map((el) => el.getAttribute('data-testid') ?? '')
+            .filter(Boolean);
+
+          const ch3 = scrollBody?.querySelector('[data-sheet-chapter="3"]');
+          if (scrollBody && ch3) {
+            const bodyRect = scrollBody.getBoundingClientRect();
+            const ch3Rect = ch3.getBoundingClientRect();
+            scrollBody.scrollTo({
+              top: scrollBody.scrollTop + (ch3Rect.top - bodyRect.top) + 4,
+              behavior: 'instant',
+            });
+            scrollBody.dispatchEvent(new Event('scroll'));
+            await waitRaf(6);
+            await new Promise((r) => setTimeout(r, 80));
+          }
+
+          const badgeAfterCh3 = document.querySelector('[data-testid="sheet-header-act-badge"]');
+          const act4BadgeScrollW = badgeAfterCh3 ? badgeAfterCh3.scrollWidth : 0;
+          const act4BadgeClientW = badgeAfterCh3 ? badgeAfterCh3.clientWidth : 0;
+
+          document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+          await new Promise((r) => setTimeout(r, 380));
+          await waitRaf(4);
+
+          return {
+            w: ${w},
+            h: ${h},
+            sheetWidth,
+            act1BadgeText,
+            act1BadgeScrollW,
+            act1BadgeClientW,
+            act6LensHeights,
+            act3BadgeText,
+            act3BadgeScrollW,
+            act3BadgeClientW,
+            act3SubTargetIds,
+            act4BadgeScrollW,
+            act4BadgeClientW,
+          };
+        })()`,
+        returnByValue: true,
+      });
+      if (ref17Res?.result?.value) {
+        wave3Metrics.ref17.push(ref17Res.result.value as Wave3Metrics['ref17'][number]);
+      }
+    }
+
+    // REF-13: 375x812 mobile avatarRig.scale (0.75), Act1StudioGLB world scale (1.0), and portrait star-press centering
+    await setCdpViewport(375, 812, true);
+    const ref13Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        const THREE = window.THREE;
+        if (!sc || !THREE) return null;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        sc.updateScroll(0);
+        sc.clearSubTargetFocus();
+        sc.resize();
+        sc.setReducedMotion(true);
+        sc.animateTick(0.016);
+        await waitRaf(4);
+
+        const rigScaleX = sc.getAvatarRig().scale.x;
+        const studio = sc.getStudioGroup();
+        const ws = new THREE.Vector3();
+        studio?.updateMatrixWorld(true);
+        studio?.getWorldScale(ws);
+        const studioWorldScaleX = studio ? ws.x : null;
+
+        sc.selectSubTarget(3, 'star-press', { emitCallback: false });
+        for (let i = 0; i < 6; i++) sc.animateTick(0.1);
+        const starPressLookAtX = sc.getCurrentLookAt().x;
+        const anchorX = sc.getCameraRig().getActiveFocusTarget()?.anchorX ?? null;
+        sc.clearSubTargetFocus();
+        sc.animateTick(0.016);
+
+        return {
+          rigScaleX,
+          studioWorldScaleX,
+          starPressLookAtX,
+          anchorX,
+        };
+      })()`,
+      returnByValue: true,
+    });
+    wave3Metrics.ref13 = (ref13Res?.result?.value as Wave3Metrics['ref13']) ?? null;
+
+    // Restore 1280x800 + Act 1 cleanly before diagnostic closeups
+    await setCdpViewport(1280, 800, false);
+    await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        window.__sceneController?.clearSubTargetFocus?.();
+        await waitRaf(6);
       })()`,
     });
     await settleRenderFrames(4);
@@ -1545,9 +2124,635 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       })()`,
     });
 
+    // 5. Wave 2 REF-07 CDP Pointer Drag vs Click, Gating, Blur Cleanup & Inertia Verification
+    const ref07Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const sc = window.__sceneController;
+        if (!sc) return null;
+        const THREE = window.THREE;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        sc.updateScroll(0);
+        sc.setSheetOpen(false);
+        sc.clearSubTargetFocus();
+        sc.resize();
+        sc.setReducedMotion(false);
+        sc.animateTick(0.016);
+
+        const canvas = sc.getRenderer().domElement;
+        const rig = sc.getAvatarRig();
+        const engine = sc.getEnterpriseAIEngine();
+        const cam = sc.getCamera();
+        cam.updateMatrixWorld(true);
+        rig.updateMatrixWorld(true);
+
+        let targetObj = null;
+        rig.traverse((obj) => {
+          if (!targetObj && obj.userData && obj.userData.type === 'subTargetProp' && obj.userData.actIndex === 0) {
+            targetObj = obj;
+          }
+        });
+        if (!targetObj) targetObj = engine;
+
+        const worldPos = new THREE.Vector3();
+        targetObj.getWorldPosition(worldPos);
+        worldPos.project(cam);
+        const coreX = (worldPos.x * 0.5 + 0.5) * window.innerWidth;
+        const coreY = (-worldPos.y * 0.5 + 0.5) * window.innerHeight;
+
+        const rotBeforeDrag = engine.rotation.y;
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: coreX, clientY: coreY, button: 0, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: coreX + 40, clientY: coreY, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointerup', { clientX: coreX + 40, clientY: coreY, button: 0, bubbles: true }));
+        sc.animateTick(0.016);
+        const rotAfterDrag = engine.rotation.y;
+        const subTargetAfterDrag = sc.getActiveSubTarget();
+        const sheetOpenAfterDrag = document.querySelector('[data-testid="slide-over-inspection-sheet"]')?.getAttribute('data-sheet-open') ?? null;
+
+        sc.animateTick(0.016);
+        const rotAfterInertia = engine.rotation.y;
+
+        sc.setReducedMotion(true);
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: coreX, clientY: coreY, button: 0, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: coreX + 40, clientY: coreY, bubbles: true }));
+        sc.animateTick(0.016);
+        const rotAtReducedUp = engine.rotation.y;
+        window.dispatchEvent(new PointerEvent('pointerup', { clientX: coreX + 40, clientY: coreY, button: 0, bubbles: true }));
+        sc.animateTick(0.016);
+        const rotAfterReducedTick = engine.rotation.y;
+        sc.setReducedMotion(false);
+
+        // Click <= 3px travel fires only on pointerup
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: coreX, clientY: coreY, button: 0, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: coreX + 2, clientY: coreY + 1, bubbles: true }));
+        const subTargetBeforeUp = sc.getActiveSubTarget();
+        window.dispatchEvent(new PointerEvent('pointerup', { clientX: coreX + 2, clientY: coreY + 1, button: 0, bubbles: true }));
+        await new Promise((r) => setTimeout(r, 40));
+        const subTargetAfterClick = sc.getActiveSubTarget();
+        const sheetOpenAfterClick = document.querySelector('[data-testid="slide-over-inspection-sheet"]')?.getAttribute('data-sheet-open') ?? null;
+
+        // Drag blocked while sheet is open
+        const rotBeforeSheetDrag = engine.rotation.y;
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: coreX, clientY: coreY, button: 0, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: coreX + 40, clientY: coreY, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointerup', { clientX: coreX + 40, clientY: coreY, button: 0, bubbles: true }));
+        sc.animateTick(0.016);
+        const rotAfterSheetDrag = engine.rotation.y;
+
+        // Close sheet, test window.blur cleanup + hover resume
+        document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 80));
+        sc.clearSubTargetFocus();
+        sc.setSheetOpen(false);
+        const rotBeforeBlur = engine.rotation.y;
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: coreX, clientY: coreY, button: 0, bubbles: true }));
+        window.dispatchEvent(new Event('blur'));
+        await new Promise((r) => setTimeout(r, 70));
+        canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: coreX, clientY: coreY, bubbles: true }));
+        sc.animateTick(0.016);
+        const rotAfterBlur = engine.rotation.y;
+        const hoveredPropAfterBlur = document.body.dataset.hoveredProp ?? null;
+
+        // Drag blocked when sp > 0.16
+        sc.updateScroll(0.25);
+        sc.animateTick(0.016);
+        const rotBeforeAct2Drag = engine.rotation.y;
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: coreX, clientY: coreY, button: 0, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: coreX + 40, clientY: coreY, bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointerup', { clientX: coreX + 40, clientY: coreY, button: 0, bubbles: true }));
+        sc.animateTick(0.016);
+        const rotAfterAct2Drag = engine.rotation.y;
+
+        return {
+          dragDeltaY: Math.abs(rotAfterDrag - rotBeforeDrag),
+          subTargetAfterDrag,
+          sheetOpenAfterDrag,
+          inertiaDeltaY: Math.abs(rotAfterInertia - rotAfterDrag),
+          reducedInertiaDeltaY: Math.abs(rotAfterReducedTick - rotAtReducedUp),
+          subTargetBeforeUp,
+          subTargetAfterClick,
+          sheetOpenAfterClick,
+          sheetDragDeltaY: Math.abs(rotAfterSheetDrag - rotBeforeSheetDrag),
+          blurDragDeltaY: Math.abs(rotAfterBlur - rotBeforeBlur),
+          hoveredPropAfterBlur,
+          act2DragDeltaY: Math.abs(rotAfterAct2Drag - rotBeforeAct2Drag),
+        };
+      })()`,
+      returnByValue: true,
+    });
+    const ref07PointerMetrics = ref07Res?.result?.value ?? null;
+
+    // 6. Wave 3 REF-15 (Reduce 3D Motion toggle -> dataset + CSS/DOM suppression) & REF-19 (2.5s Gesture_Usher sheet-open pulse)
+    await send('Emulation.setEmulatedMedia', {
+      media: 'screen',
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    });
+    const ref15Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        window.__cdpForceReducedMotion = false;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        sc?.updateScroll?.(0);
+        sc?.setSheetOpen?.(false);
+        sc?.clearSubTargetFocus?.();
+        sc?.animateTick?.(0.016);
+
+        const enableBtn = document.querySelector('button[aria-label="Enable 3D Animations"]');
+        if (enableBtn) enableBtn.click();
+        await waitRaf(4);
+
+        const datasetBefore = document.documentElement.dataset.reducedMotion ?? null;
+        const pulseRingsBefore = Array.from(document.querySelectorAll('.hotspot-pulse-ring'));
+        const sampleAnimBefore = pulseRingsBefore[0] ? getComputedStyle(pulseRingsBefore[0]).animationName : null;
+
+        const reduceBtn = document.querySelector('button[aria-label="Reduce 3D Motion"]');
+        if (reduceBtn) reduceBtn.click();
+        await waitRaf(4);
+
+        const datasetAfterReduce = document.documentElement.dataset.reducedMotion ?? null;
+        const pulseCountAfterReduce = document.querySelectorAll('.hotspot-pulse-ring').length;
+        const animatePulseCountAfterReduce = document.querySelectorAll('.animate-pulse').length;
+
+        let probePulseAnimDuringReduce = null;
+        let probeAnimatePulseAnimDuringReduce = null;
+        const probePulse = document.createElement('span');
+        probePulse.className = 'hotspot-pulse-ring';
+        const probeAnim = document.createElement('span');
+        probeAnim.className = 'animate-pulse';
+        document.body.append(probePulse, probeAnim);
+        try {
+          probePulseAnimDuringReduce = getComputedStyle(probePulse).animationName;
+          probeAnimatePulseAnimDuringReduce = getComputedStyle(probeAnim).animationName;
+        } finally {
+          probePulse.remove();
+          probeAnim.remove();
+        }
+
+        const reEnableBtn = document.querySelector('button[aria-label="Enable 3D Animations"]');
+        if (reEnableBtn) reEnableBtn.click();
+        await waitRaf(4);
+        const datasetAfterReEnable = document.documentElement.dataset.reducedMotion ?? null;
+
+        return {
+          datasetBefore,
+          pulseCountBefore: pulseRingsBefore.length,
+          sampleAnimBefore,
+          datasetAfterReduce,
+          pulseCountAfterReduce,
+          animatePulseCountAfterReduce,
+          probePulseAnimDuringReduce,
+          probeAnimatePulseAnimDuringReduce,
+          datasetAfterReEnable,
+        };
+      })()`,
+      returnByValue: true,
+    });
+    wave3Metrics.ref15 = (ref15Res?.result?.value as Wave3Metrics['ref15']) ?? null;
+
+    await send('Emulation.setEmulatedMedia', {
+      media: 'screen',
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
+    const ref19Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        if (!sc) return null;
+        window.__cdpForceReducedMotion = true;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        sc.setReducedMotion(false);
+        sc.updateScroll(0);
+        sc.setSheetOpen(false);
+        sc.clearSubTargetFocus();
+        sc.triggerSceneAction('explode_strata', { section: 'hero', exploded: false, immediate: true });
+        sc.triggerSceneAction('reset_pose');
+        for (let i = 0; i < 6; i++) sc.animateTick(0.1);
+
+        const clipBefore = sc.getCompanionActiveClip();
+        const stateBefore = sc.getCompanionActionState();
+
+        document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+        await waitRaf(4);
+        sc.animateTick(0.1);
+        sc.animateTick(0.1);
+        const clipDuringPulse = sc.getCompanionActiveClip();
+        const stateDuringPulse = sc.getCompanionActionState();
+
+        for (let i = 0; i < 14; i++) sc.animateTick(0.2);
+        const clipAfterPulse = sc.getCompanionActiveClip();
+        const stateAfterPulse = sc.getCompanionActionState();
+
+        document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+        await waitRaf(4);
+        sc.setSheetOpen(false);
+        sc.setReducedMotion(true);
+        const reduceBtn = document.querySelector('button[aria-label="Reduce 3D Motion"]');
+        if (reduceBtn) reduceBtn.click();
+        await waitRaf(4);
+
+        return {
+          clipBefore,
+          stateBefore,
+          clipDuringPulse,
+          stateDuringPulse,
+          clipAfterPulse,
+          stateAfterPulse,
+        };
+      })()`,
+      returnByValue: true,
+    });
+    wave3Metrics.ref19 = (ref19Res?.result?.value as Wave3Metrics['ref19']) ?? null;
+
+    // 7. Wave 4 CDP Checks: REF-22 (1280x800 WhisperStageHUD passthrough), REF-23 (viewport-fit=cover, 320x568 Dock, 375x812 tooltip & preview clearance), REF-24 (clean non-debug dist/ tab)
+    interface Ref22PassSample {
+      sheetOpen: boolean;
+      childShellPointerEvents: string | null;
+      dossierBtnPointerEvents: string | null;
+      insideWhisperRect: boolean;
+      insideWhisperHud: boolean;
+      hitTag: string | null;
+      hitTestId: string | null;
+    }
+    interface Ref23Mobile320Act {
+      section: string;
+      gestureLabel: string;
+      dockScrollWidth: number;
+      dockClientWidth: number;
+      docScrollWidth: number;
+      dockTop: number;
+      timelineBottom: number;
+      whisperBottom: number;
+    }
+    interface Wave4Metrics {
+      ref22WhisperPassthrough: Ref22PassSample[];
+      ref23ViewportMeta: string;
+      ref23Mobile320: Ref23Mobile320Act[];
+      ref23Mobile375: {
+        hotspotFound: boolean;
+        matchesFocusVisible: boolean;
+        tooltipOpacity: number;
+        tooltipLeft: number;
+        tooltipRight: number;
+        tooltipWidth: number;
+        tooltipHeight: number;
+        tooltipScrollWidth: number;
+        tooltipClientWidth: number;
+        textScrollWidth: number;
+        textClientWidth: number;
+        tooltipText: string;
+        clickedOpensSheet: boolean;
+        hoverPreviewFound: boolean;
+        hoverPreviewTop: number;
+        hoverPreviewBottom: number;
+        timelineBottom: number;
+        sheetTop: number;
+      } | null;
+      ref24ProductionClean: {
+        threeSceneReady: string | null;
+        hasCanvas: boolean;
+        sceneControllerType: string;
+        threeType: string;
+      } | null;
+    }
+
+    const wave4Metrics: Wave4Metrics = {
+      ref22WhisperPassthrough: [],
+      ref23ViewportMeta: '',
+      ref23Mobile320: [],
+      ref23Mobile375: null,
+      ref24ProductionClean: null,
+    };
+
+    // REF-22 + viewport-fit=cover at 1280x800 (sheet closed & sheet open)
+    await setCdpViewport(1280, 800, false);
+    const ref22Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        sc?.updateScroll?.(0);
+        sc?.setSheetOpen?.(false);
+        sc?.clearSubTargetFocus?.();
+        sc?.setReducedMotion?.(true);
+        sc?.animateTick?.(0.016);
+        await waitRaf(4);
+
+        const viewportMeta = document.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? '';
+        const samples = [];
+
+        const sampleState = (sheetOpen) => {
+          const hud = document.querySelector('[data-testid="whisper-stage-hud"]');
+          const childShell = hud?.querySelector(':scope > div:nth-child(2)');
+          const dossierBtn = document.querySelector('[data-testid="whisper-open-dossier-btn"]');
+          const whisperRect = hud?.getBoundingClientRect();
+          const dossierRect = dossierBtn?.getBoundingClientRect();
+          const probeX = whisperRect && dossierRect
+            ? Math.round(Math.min(whisperRect.right - 16, dossierRect.right + 48))
+            : -1;
+          const probeY = dossierRect ? Math.round(dossierRect.top + dossierRect.height / 2) : -1;
+          const hitEl = probeX >= 0 && probeY >= 0 ? document.elementFromPoint(probeX, probeY) : null;
+          return {
+            sheetOpen,
+            childShellPointerEvents: childShell ? getComputedStyle(childShell).pointerEvents : null,
+            dossierBtnPointerEvents: dossierBtn ? getComputedStyle(dossierBtn).pointerEvents : null,
+            insideWhisperRect: Boolean(
+              whisperRect &&
+              probeX >= whisperRect.left &&
+              probeX <= whisperRect.right &&
+              probeY >= whisperRect.top &&
+              probeY <= whisperRect.bottom
+            ),
+            insideWhisperHud: Boolean(hitEl?.closest('[data-testid="whisper-stage-hud"]')),
+            hitTag: hitEl ? hitEl.tagName : null,
+            hitTestId: hitEl ? hitEl.getAttribute('data-testid') : null,
+          };
+        };
+
+        samples.push(sampleState(false));
+
+        document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 380));
+        await waitRaf(4);
+        samples.push(sampleState(true));
+
+        document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 380));
+        await waitRaf(4);
+
+        return { viewportMeta, samples };
+      })()`,
+      returnByValue: true,
+    });
+    if (ref22Res?.result?.value) {
+      wave4Metrics.ref23ViewportMeta = String(ref22Res.result.value.viewportMeta ?? '');
+      if (Array.isArray(ref22Res.result.value.samples)) {
+        wave4Metrics.ref22WhisperPassthrough = ref22Res.result.value.samples;
+      }
+    }
+
+    // REF-23a: 320x568 Dock fit & clearance across all 6 acts (including Act 6 "Initiate Dispatch")
+    await setCdpViewport(320, 568, true);
+    const ref23_320Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        const sections = ['hero', 'timeline', 'vault', 'summit', 'ai-solutions', 'contact'];
+        const out = [];
+        for (const secId of sections) {
+          const el = document.getElementById(secId);
+          window.scrollTo({ top: el ? el.offsetTop : 0, behavior: 'instant' });
+          window.dispatchEvent(new Event('scroll'));
+          await waitRaf(4);
+          sc?.animateTick?.(0.016);
+          await waitRaf(4);
+          const dock = document.querySelector('[data-testid="spatial-stage-control-dock"]');
+          const dockRect = dock?.getBoundingClientRect();
+          const timelineRect = document.querySelector('[data-testid="cinema-timeline-hud"] > div')?.getBoundingClientRect();
+          const whisperRect = document.querySelector('[data-testid="whisper-stage-hud"]')?.getBoundingClientRect();
+          const gestureBtn = document.querySelector('[data-testid="trigger-3d-gesture-btn"]');
+          out.push({
+            section: secId,
+            gestureLabel: gestureBtn?.textContent?.trim() ?? '',
+            dockScrollWidth: dock ? dock.scrollWidth : 9999,
+            dockClientWidth: dock ? dock.clientWidth : 0,
+            docScrollWidth: document.documentElement.scrollWidth,
+            dockTop: dockRect ? dockRect.top : 0,
+            timelineBottom: timelineRect ? timelineRect.bottom : 9999,
+            whisperBottom: whisperRect ? whisperRect.bottom : 9999,
+          });
+        }
+        return out;
+      })()`,
+      returnByValue: true,
+    });
+    if (Array.isArray(ref23_320Res?.result?.value)) {
+      wave4Metrics.ref23Mobile320 = ref23_320Res.result.value;
+    }
+
+    // REF-23b: 375x812 long-labeled hotspot tooltip (executive-dossier) & sheet-open timeline hover clearance
+    await setCdpViewport(375, 812, true);
+    await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        const sc = window.__sceneController;
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
+        sc?.updateScroll?.(0);
+        sc?.setSheetOpen?.(false);
+        sc?.clearSubTargetFocus?.();
+        sc?.resize?.();
+        sc?.setReducedMotion?.(true);
+        sc?.animateTick?.(0.016);
+        await waitRaf(6);
+        document.querySelector('button[data-testid="diegetic-hotspot-optical-core"]')?.focus();
+      })()`,
+    });
+    for (let tabAttempt = 0; tabAttempt < 4; tabAttempt++) {
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'Tab',
+        code: 'Tab',
+        windowsVirtualKeyCode: 9,
+      });
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Tab',
+        code: 'Tab',
+        windowsVirtualKeyCode: 9,
+      });
+      const focusedIdRes = await send('Runtime.evaluate', {
+        expression: `document.activeElement?.getAttribute('data-testid') ?? null`,
+        returnByValue: true,
+      });
+      if (focusedIdRes?.result?.value === 'diegetic-hotspot-executive-dossier') {
+        break;
+      }
+    }
+    const ref23_375Res = await send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const waitRaf = (n = 4) => new Promise((res) => { let c = 0; const f = () => (++c >= n ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+        await waitRaf(6);
+        const hotspotBtn = document.querySelector('button[data-testid="diegetic-hotspot-executive-dossier"]');
+        const labelSpan = hotspotBtn?.querySelector(':scope > span.pointer-events-none') ?? null;
+        const labelTextSpan = labelSpan?.querySelector(':scope > span:last-child') ?? null;
+        const labelRect = labelSpan?.getBoundingClientRect() ?? null;
+        let matchesFocusVisible = false;
+        try {
+          matchesFocusVisible = Boolean(hotspotBtn?.matches(':focus-visible'));
+        } catch {}
+
+        const tooltipOpacity = labelSpan ? parseFloat(getComputedStyle(labelSpan).opacity || '0') : 0;
+        const tooltipLeft = labelRect ? labelRect.left : -1;
+        const tooltipRight = labelRect ? labelRect.right : 9999;
+        const tooltipWidth = labelRect ? labelRect.width : 0;
+        const tooltipHeight = labelRect ? labelRect.height : 0;
+        const tooltipScrollWidth = labelSpan ? labelSpan.scrollWidth : 9999;
+        const tooltipClientWidth = labelSpan ? labelSpan.clientWidth : 0;
+        const textScrollWidth = labelTextSpan ? labelTextSpan.scrollWidth : 9999;
+        const textClientWidth = labelTextSpan ? labelTextSpan.clientWidth : 0;
+        const tooltipText = labelTextSpan?.textContent?.trim() ?? '';
+
+        hotspotBtn?.click();
+        await new Promise((r) => setTimeout(r, 380));
+        await waitRaf(4);
+        const sheet = document.querySelector('[data-testid="slide-over-inspection-sheet"]');
+        const clickedOpensSheet = sheet?.getAttribute('data-sheet-open') === 'true';
+        if (!clickedOpensSheet) {
+          document.querySelector('[data-testid="whisper-open-dossier-btn"]')?.click();
+          await new Promise((r) => setTimeout(r, 380));
+          await waitRaf(4);
+        }
+
+        const track = document.querySelector('[data-testid="cinema-timeline-track"]');
+        if (track) {
+          track.focus();
+          const tr = track.getBoundingClientRect();
+          track.dispatchEvent(new PointerEvent('pointermove', { clientX: tr.left + tr.width * 0.3, bubbles: true }));
+        }
+        await waitRaf(4);
+        const hoverPreviewRect = document.querySelector('[data-testid="cinema-hover-preview"]')?.getBoundingClientRect() ?? null;
+        const timelineRect = document.querySelector('[data-testid="cinema-timeline-hud"] > div')?.getBoundingClientRect() ?? null;
+        const sheetRect = sheet?.getBoundingClientRect() ?? null;
+
+        if (track) {
+          track.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+          track.blur();
+        }
+        document.querySelector('[data-testid="close-inspection-sheet-btn"]')?.click();
+        await new Promise((r) => setTimeout(r, 380));
+        await waitRaf(4);
+
+        return {
+          hotspotFound: Boolean(hotspotBtn),
+          matchesFocusVisible,
+          tooltipOpacity,
+          tooltipLeft,
+          tooltipRight,
+          tooltipWidth,
+          tooltipHeight,
+          tooltipScrollWidth,
+          tooltipClientWidth,
+          textScrollWidth,
+          textClientWidth,
+          tooltipText,
+          clickedOpensSheet,
+          hoverPreviewFound: Boolean(hoverPreviewRect),
+          hoverPreviewTop: hoverPreviewRect ? hoverPreviewRect.top : -1,
+          hoverPreviewBottom: hoverPreviewRect ? hoverPreviewRect.bottom : 9999,
+          timelineBottom: timelineRect ? timelineRect.bottom : 9999,
+          sheetTop: sheetRect ? sheetRect.top : 0,
+        };
+      })()`,
+      returnByValue: true,
+    });
+    wave4Metrics.ref23Mobile375 = (ref23_375Res?.result?.value as Wave4Metrics['ref23Mobile375']) ?? null;
+
     const dossierPortraitMetrics = dossierPortraitMetricsRes?.result?.value;
 
     ws.close();
+
+    // REF-24: Open a fresh target WITHOUT addScriptToEvaluateOnNewDocument to verify production dist/ exposes no debug globals
+    let cleanTabId: string | null = null;
+    let cleanWs: WebSocket | null = null;
+    try {
+      const cleanTabRes = await fetch(`http://127.0.0.1:${cdpPort}/json/new?about:blank`, { method: 'PUT' });
+      const cleanTabData = (await cleanTabRes.json()) as { id?: string; webSocketDebuggerUrl?: string };
+      cleanTabId = cleanTabData.id ?? null;
+      if (cleanTabData.webSocketDebuggerUrl) {
+        cleanWs = new WebSocket(cleanTabData.webSocketDebuggerUrl);
+        await new Promise<void>((resolve, reject) => {
+          cleanWs!.onopen = () => resolve();
+          cleanWs!.onerror = (e) => reject(e);
+        });
+
+        let cleanMsgId = 1;
+        const sendClean = (method: string, params: Record<string, unknown> = {}): Promise<any> => {
+          const id = cleanMsgId++;
+          return new Promise((resolve) => {
+            const handler = (event: MessageEvent) => {
+              const data = JSON.parse(String(event.data));
+              if (data.id === id) {
+                cleanWs?.removeEventListener('message', handler);
+                resolve(data.result);
+              }
+            };
+            cleanWs!.addEventListener('message', handler);
+            cleanWs!.send(JSON.stringify({ id, method, params }));
+          });
+        };
+
+        cleanWs.addEventListener('message', (event: MessageEvent) => {
+          const data = JSON.parse(String(event.data));
+          if (data.method === 'Runtime.consoleAPICalled') {
+            const text = (data.params.args as Array<{ value?: unknown; description?: string }>)
+              .map((a) => a.value ?? a.description)
+              .join(' ');
+            if (data.params.type === 'error') {
+              console.error('[BROWSER CONSOLE ERROR - CLEAN TAB]', text);
+              browserErrors.push(text);
+            } else if (data.params.type === 'warning') {
+              browserWarnings.push(text);
+            }
+          } else if (data.method === 'Runtime.exceptionThrown') {
+            const desc = JSON.stringify(data.params.exceptionDetails);
+            console.error('[BROWSER EXCEPTION - CLEAN TAB]', desc);
+            browserErrors.push(desc);
+          }
+        });
+
+        await sendClean('Page.enable');
+        await sendClean('Runtime.enable');
+        await sendClean('Page.navigate', { url: targetUrl });
+
+        const cleanStart = Date.now();
+        let cleanReady = false;
+        while (Date.now() - cleanStart < 25000) {
+          const readyRes = await sendClean('Runtime.evaluate', {
+            expression: `document.body?.dataset?.threeSceneReady === 'true'`,
+            returnByValue: true,
+          });
+          if (readyRes?.result?.value === true) {
+            cleanReady = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 200));
+        }
+
+        if (cleanReady) {
+          const cleanCheckRes = await sendClean('Runtime.evaluate', {
+            expression: `(() => ({
+              threeSceneReady: document.body.dataset.threeSceneReady ?? null,
+              hasCanvas: Boolean(document.querySelector('canvas')),
+              sceneControllerType: typeof window.__sceneController,
+              threeType: typeof window.THREE,
+            }))()`,
+            returnByValue: true,
+          });
+          wave4Metrics.ref24ProductionClean =
+            (cleanCheckRes?.result?.value as Wave4Metrics['ref24ProductionClean']) ?? null;
+        }
+      }
+    } finally {
+      try {
+        cleanWs?.close();
+      } catch {}
+      if (cleanTabId) {
+        try {
+          await fetch(`http://127.0.0.1:${cdpPort}/json/close/${cleanTabId}`);
+        } catch {}
+      }
+    }
 
     return {
       act1Metrics: act1Metrics?.result?.value,
@@ -1567,6 +2772,10 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       mobileOverlayMetrics,
       smoothMotionMetrics: smoothMotionMetrics?.result?.value,
       dossierPortraitMetrics,
+      responsiveMatrixMetrics,
+      wave3Metrics,
+      wave4Metrics,
+      ref07PointerMetrics,
       screenshots: {
         act1: act1Shot,
         act1Exploded: act1ExplodedShot,
@@ -1721,12 +2930,24 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
       if (results.act5DockMetrics) {
         expect(results.act5DockMetrics.act5After).toBe(!results.act5DockMetrics.act5Before);
         expect(results.act5DockMetrics.act1After).toBe(results.act5DockMetrics.act1Before);
+        expect(results.act5DockMetrics.afterLabel).toBe('Collapse Strata');
+        expect(results.act5DockMetrics.afterPressed).toBe('true');
+        expect(results.act5DockMetrics.act5Collapsed).toBe(false);
+        expect(results.act5DockMetrics.collapsedLabel).toBe('Explode Strata');
+        expect(results.act5DockMetrics.collapsedPressed).toBe('false');
       }
 
       if (results.subtargetPoseMetrics) {
         expect(results.subtargetPoseMetrics.openState).toBe('true');
         expect(results.subtargetPoseMetrics.activePose).toBe('keynote_present');
         expect(results.subtargetPoseMetrics.resetPose).toBe('neutral');
+        expect(results.subtargetPoseMetrics.dockLabelAfterStrategy).toBe('Collapse Core');
+        expect(results.subtargetPoseMetrics.dockPressedAfterStrategy).toBe('true');
+        expect(results.subtargetPoseMetrics.dockLabelOnExpand).toBe('Collapse Core');
+        expect(results.subtargetPoseMetrics.dockPressedOnExpand).toBe('true');
+        expect(results.subtargetPoseMetrics.dockLabelOnCollapse).toBe('Explode Core');
+        expect(results.subtargetPoseMetrics.dockPressedOnCollapse).toBe('false');
+        expect(results.subtargetPoseMetrics.act1CollapsedViaDock).toBe(true);
         expect(results.subtargetPoseMetrics.hasGltfAvatarOnStage).toBe(false);
         expect(results.subtargetPoseMetrics.stylizedRigVisible).toBe(false);
         expect(results.subtargetPoseMetrics.architecturalCenterpieceMode).toBe(true);
@@ -1833,6 +3054,177 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
         expect(dp.tier1Delta).toBeGreaterThan(0.25);
         expect(dp.tier3Delta).toBeLessThan(-0.10);
         expect(dp.glErr).toBe(0);
+      }
+
+      if (results.responsiveMatrixMetrics) {
+        const rm = results.responsiveMatrixMetrics;
+        // REF-05: WhisperStageHUD vs SpatialStageControlDock non-overlap at 640x800, 768x1024, 862x900
+        expect(rm.ref05).toHaveLength(3);
+        for (const entry of rm.ref05) {
+          expect(entry.nonOverlapping).toBe(true);
+        }
+
+        // REF-08: 862x700 & 1024x640 sheet open -> 0 hotspot/label intersections with sheetRect
+        expect(rm.ref08).toHaveLength(2);
+        for (const entry of rm.ref08) {
+          expect(entry.pinCount).toBeGreaterThan(0);
+          expect(entry.expandedLabelCount).toBeGreaterThan(0);
+          expect(entry.intersections, `REF-08 intersection at ${entry.w}x${entry.h}: ${entry.details.join('; ')}`).toBe(0);
+        }
+
+        // REF-09: 1024x900 all 6 acts open & closed -> 0 hotspot/whisper overlaps & >= 8px margin
+        expect(rm.ref09).toHaveLength(12);
+        for (const entry of rm.ref09) {
+          expect(entry.overlapCount).toBe(0);
+          if (entry.minBottomMarginPx !== null) {
+            expect(entry.minBottomMarginPx).toBeGreaterThanOrEqual(8);
+          }
+        }
+
+        // REF-10: 375x812 (all 6 acts + transit) & 320x568 (all 6 acts)
+        expect(rm.ref10).toHaveLength(13);
+        for (const entry of rm.ref10) {
+          expect(entry.hudHeight).toBeLessThanOrEqual(240);
+          expect(entry.hudTop).toBeGreaterThan(entry.maxHotspotBottomPx);
+          expect(entry.hudBottom).toBeLessThan(entry.dockTop);
+          expect(entry.scrollWidth).toBeLessThanOrEqual(entry.w);
+        }
+
+        // REF-06: 375x812 Act 06 direct open with reduced motion false
+        expect(rm.ref06).not.toBeNull();
+        expect(rm.ref06!.deltaFromSheetTop).toBeGreaterThanOrEqual(0);
+        expect(rm.ref06!.deltaFromSheetTop).toBeLessThanOrEqual(140);
+      }
+
+      if (results.ref07PointerMetrics) {
+        const r7 = results.ref07PointerMetrics;
+        expect(r7.dragDeltaY).toBeGreaterThan(0.05);
+        expect(r7.subTargetAfterDrag).toBeNull();
+        expect(r7.sheetOpenAfterDrag).toBe('false');
+        expect(r7.inertiaDeltaY).toBeGreaterThan(0);
+        expect(r7.reducedInertiaDeltaY).toBe(0);
+        expect(r7.subTargetBeforeUp).toBeNull();
+        expect(r7.subTargetAfterClick).not.toBeNull();
+        expect(r7.subTargetAfterClick.actIndex).toBe(0);
+        expect(r7.sheetOpenAfterClick).toBe('true');
+        expect(r7.sheetDragDeltaY).toBe(0);
+        expect(r7.blurDragDeltaY).toBe(0);
+        expect(typeof r7.hoveredPropAfterBlur).toBe('string');
+        expect(r7.act2DragDeltaY).toBe(0);
+      }
+
+      if (results.wave3Metrics) {
+        const w3 = results.wave3Metrics;
+
+        // REF-16: 320x568 CinemaTimelineHUD 0px chapter overlap & >=28px scrub hitbox (8px off-center)
+        expect(w3.ref16).not.toBeNull();
+        expect(w3.ref16.chapterCount).toBe(6);
+        expect(w3.ref16.maxOverlapPx).toBeLessThanOrEqual(0.5);
+        expect(w3.ref16.trackHeight).toBeGreaterThanOrEqual(28);
+        expect(w3.ref16.scrollProgressAfterScrub).toBeGreaterThan(w3.ref16.scrollProgressBefore + 0.25);
+        expect(w3.ref16.scrollYAfterScrub).toBeGreaterThan(0);
+
+        // REF-17: 375x812 & 862x900 SlideOverInspectionSheet scroll-spy sync, no truncation, >=36px lens pills, 420px md width
+        expect(w3.ref17).toHaveLength(2);
+        for (const entry of w3.ref17) {
+          expect(entry.act1BadgeText).toContain('Act 01');
+          expect(entry.act1BadgeScrollW).toBeLessThanOrEqual(entry.act1BadgeClientW);
+          expect(entry.act6LensHeights).toHaveLength(5);
+          for (const h of entry.act6LensHeights) {
+            expect(h).toBeGreaterThanOrEqual(36);
+          }
+          expect(entry.act3BadgeText).toBe('Act 03 • The Crucible');
+          expect(entry.act3BadgeScrollW).toBeLessThanOrEqual(entry.act3BadgeClientW);
+          expect(entry.act3SubTargetIds).toEqual([
+            'sheet-subtarget-cloud-ai',
+            'sheet-subtarget-product-ba',
+            'sheet-subtarget-global-wins',
+          ]);
+          expect(entry.act4BadgeScrollW).toBeLessThanOrEqual(entry.act4BadgeClientW);
+          if (entry.w === 862) {
+            expect(Math.abs(entry.sheetWidth - 420)).toBeLessThanOrEqual(1);
+          }
+        }
+
+        // REF-13: 375x812 mobile avatarRig scale, decoupled studioGroup world scale, and portrait focus centering
+        expect(w3.ref13).not.toBeNull();
+        expect(w3.ref13.rigScaleX).toBeCloseTo(0.75, 2);
+        expect(w3.ref13.studioWorldScaleX).toBeCloseTo(1.0, 2);
+        expect(w3.ref13.anchorX).toBeCloseTo(2.35, 2);
+        expect(w3.ref13.starPressLookAtX).toBeLessThan(2.6);
+
+        // REF-15: In-app Reduce 3D Motion toggle -> dataset.reducedMotion + CSS & React animation suppression
+        expect(w3.ref15).not.toBeNull();
+        expect(w3.ref15.datasetBefore).toBe('false');
+        expect(w3.ref15.pulseCountBefore).toBeGreaterThan(0);
+        expect(w3.ref15.sampleAnimBefore).not.toBe('none');
+        expect(w3.ref15.datasetAfterReduce).toBe('true');
+        expect(w3.ref15.pulseCountAfterReduce).toBe(0);
+        expect(w3.ref15.animatePulseCountAfterReduce).toBe(0);
+        expect(w3.ref15.probePulseAnimDuringReduce).toBe('none');
+        expect(w3.ref15.probeAnimatePulseAnimDuringReduce).toBe('none');
+        expect(w3.ref15.datasetAfterReEnable).toBe('false');
+
+        // REF-19: Companion v4.3 Gesture_Usher 2.5s sheet-open pulse settling back to Idle_Breathing
+        expect(w3.ref19).not.toBeNull();
+        expect(w3.ref19.clipBefore).toBe('Idle_Breathing');
+        expect(w3.ref19.stateBefore).toBe('idle');
+        expect(w3.ref19.clipDuringPulse).toBe('Gesture_Usher');
+        expect(w3.ref19.stateDuringPulse).toBe('usher');
+        expect(w3.ref19.clipAfterPulse).toBe('Idle_Breathing');
+        expect(w3.ref19.stateAfterPulse).toBe('idle');
+      }
+
+      if (results.wave4Metrics) {
+        const w4 = results.wave4Metrics;
+
+        // REF-22: WhisperStageHUD pointer passthrough at 1280x800 (sheet closed & sheet open)
+        expect(w4.ref22WhisperPassthrough).toHaveLength(2);
+        for (const sample of w4.ref22WhisperPassthrough) {
+          expect(sample.childShellPointerEvents).toBe('none');
+          expect(sample.dossierBtnPointerEvents).toBe('auto');
+          expect(sample.insideWhisperRect).toBe(true);
+          expect(sample.insideWhisperHud).toBe(false);
+          expect(sample.hitTag === 'CANVAS' || sample.hitTestId === 'webgl-canvas').toBe(true);
+        }
+
+        // REF-23: viewport-fit=cover meta
+        expect(w4.ref23ViewportMeta).toContain('viewport-fit=cover');
+
+        // REF-23: 320x568 Dock fit & clearance across all 6 acts (including Act 6 "Initiate Dispatch")
+        expect(w4.ref23Mobile320).toHaveLength(6);
+        for (const act of w4.ref23Mobile320) {
+          expect(act.dockScrollWidth).toBeLessThanOrEqual(act.dockClientWidth);
+          expect(act.docScrollWidth).toBeLessThanOrEqual(320);
+          expect(act.dockTop).toBeGreaterThanOrEqual(act.timelineBottom);
+          expect(act.whisperBottom).toBeLessThanOrEqual(act.dockTop);
+        }
+        const act6Entry = w4.ref23Mobile320.find((entry: { section: string }) => entry.section === 'contact');
+        expect(act6Entry?.gestureLabel).toBe('Initiate Dispatch');
+
+        // REF-23: 375x812 long-labeled hotspot tooltip (executive-dossier) & sheet-open timeline hover clearance
+        expect(w4.ref23Mobile375).not.toBeNull();
+        expect(w4.ref23Mobile375.hotspotFound).toBe(true);
+        expect(w4.ref23Mobile375.matchesFocusVisible).toBe(true);
+        expect(w4.ref23Mobile375.tooltipOpacity).toBeGreaterThan(0.9);
+        expect(w4.ref23Mobile375.tooltipScrollWidth).toBeLessThanOrEqual(w4.ref23Mobile375.tooltipClientWidth);
+        expect(w4.ref23Mobile375.textScrollWidth).toBeLessThanOrEqual(w4.ref23Mobile375.textClientWidth);
+        expect(w4.ref23Mobile375.tooltipLeft).toBeGreaterThanOrEqual(0);
+        expect(w4.ref23Mobile375.tooltipRight).toBeLessThanOrEqual(375);
+        expect(w4.ref23Mobile375.tooltipWidth).toBeGreaterThan(40);
+        expect(w4.ref23Mobile375.tooltipHeight).toBeGreaterThanOrEqual(16);
+        expect(w4.ref23Mobile375.tooltipText).toBe('Founder & Executive Brief');
+        expect(w4.ref23Mobile375.clickedOpensSheet).toBe(true);
+        expect(w4.ref23Mobile375.hoverPreviewFound).toBe(true);
+        expect(w4.ref23Mobile375.hoverPreviewTop).toBeGreaterThanOrEqual(w4.ref23Mobile375.timelineBottom);
+        expect(w4.ref23Mobile375.hoverPreviewBottom).toBeLessThanOrEqual(w4.ref23Mobile375.sheetTop);
+
+        // REF-24: Production dist/ clean tab without __ENABLE_SCENE_DEBUG__ exposes no debug globals
+        expect(w4.ref24ProductionClean).not.toBeNull();
+        expect(w4.ref24ProductionClean.threeSceneReady).toBe('true');
+        expect(w4.ref24ProductionClean.hasCanvas).toBe(true);
+        expect(w4.ref24ProductionClean.sceneControllerType).toBe('undefined');
+        expect(w4.ref24ProductionClean.threeType).toBe('undefined');
       }
 
       // Verify all screenshots against golden baselines with 1.5% pixel mismatch threshold (AC-VISUAL-01, AC-VISUAL-03)

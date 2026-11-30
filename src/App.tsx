@@ -33,6 +33,14 @@ function isValidCompanionActionState(val: unknown): val is CompanionActionState 
 export default function App() {
   const { scrollProgress, activeSection } = useScrollProgress();
   const [isReducedMotion, toggleReducedMotion] = usePrefersReducedMotion();
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.reducedMotion = isReducedMotion ? 'true' : 'false';
+    return () => {
+      delete document.documentElement.dataset.reducedMotion;
+    };
+  }, [isReducedMotion]);
   const [selectedCaseStudy, setSelectedCaseStudy] = useState<CaseStudy | null>(null);
   const [isPressModalOpen, setIsPressModalOpen] = useState(false);
   const [controller, setController] = useState<SceneController | null>(null);
@@ -207,7 +215,7 @@ export default function App() {
   }, []);
 
   const handleSelectSubTarget = useCallback(
-    (actIndex: number, subTargetId: string) => {
+    (actIndex: number, subTargetId: string | null) => {
       setSelectedActOverride(actIndex);
       setActiveSubTargetId(subTargetId);
       setIsSheetOpen(true);
@@ -333,6 +341,7 @@ export default function App() {
         activeSection={activeSection}
         activeSubTargetId={activeSubTargetId}
         isSheetOpen={isSheetOpen}
+        isReducedMotion={isReducedMotion}
         controller={controller}
         onSelectSubTarget={handleSelectSubTarget}
       />
@@ -343,6 +352,7 @@ export default function App() {
         scrollProgress={scrollProgress}
         activeSubTargetId={activeSubTargetId}
         isSheetOpen={isSheetOpen}
+        isReducedMotion={isReducedMotion}
         companionActionState={companionActionState}
         onSelectSubTarget={handleSelectSubTarget}
         onToggleSheet={handleToggleSheet}
@@ -354,6 +364,7 @@ export default function App() {
         isOpen={isSheetOpen}
         activeActIndex={currentActIndex}
         activeSubTargetId={activeSubTargetId}
+        isReducedMotion={isReducedMotion}
         onClose={handleCloseSheet}
         onSelectAct={handleSelectActInSheet}
         onSelectSubTarget={handleSelectSubTarget}

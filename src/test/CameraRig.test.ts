@@ -95,4 +95,19 @@ describe('CameraRig responsive FOV, transit boost & reduced-motion determinism',
     expect(rig.getCamera().aspect).toBeGreaterThan(0);
     expect(rig.getCamera().projectionMatrix.elements.every(Number.isFinite)).toBe(true);
   });
+
+  it('centers portrait focusTarget lookAt.x toward anchorX on off-center sub-targets (REF-13)', () => {
+    const rig = new CameraRig({ width: 375, height: 812, baseFov: 46 });
+    rig.setFocusTarget({
+      actIndex: 3,
+      subTargetId: 'star-press',
+      camPos: new THREE.Vector3(2.85, 0.28, -51.6),
+      lookAt: new THREE.Vector3(2.98, 0.16, -55.8),
+      anchorX: 2.35,
+      fov: 38,
+    });
+    rig.update(0.016, true);
+    expect(rig.getCurrentLookAt().x).toBeGreaterThan(2.30);
+    expect(rig.getCurrentLookAt().x).toBeLessThan(2.55);
+  });
 });

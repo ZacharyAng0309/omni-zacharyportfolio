@@ -46,6 +46,9 @@ export class SoundEngine {
   private activeSynthPeak: number = 0;
   private unlockListenerAttached: boolean = false;
   private unlockHandler: (() => void) | null = null;
+  private chimeTimers: Set<ReturnType<typeof setTimeout>> = new Set();
+  private padStopTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastHoverTickAtMs: number = -Infinity;
 
   constructor() {
     // Attach one-time window unlock listeners to unlock AudioContext on first mobile/browser gesture
@@ -188,6 +191,20 @@ export class SoundEngine {
     }
   }
 
+  private clearChimeTimers(): void {
+    for (const id of this.chimeTimers) {
+      clearTimeout(id);
+    }
+    this.chimeTimers.clear();
+  }
+
+  private clearPadStopTimer(): void {
+    if (this.padStopTimer !== null) {
+      clearTimeout(this.padStopTimer);
+      this.padStopTimer = null;
+    }
+  }
+
   public toggleAudio(): boolean {
     this.initAudioContext();
     this.isAudioMuted = !this.isAudioMuted;
@@ -196,6 +213,7 @@ export class SoundEngine {
       this.startAmbientSubBass();
       this.playHapticClick(1200, 0.05);
     } else {
+      this.clearChimeTimers();
       this.stopAmbientSubBass();
       this.activeSynthUntilMs = 0;
       this.activeSynthDurationMs = 0;
@@ -233,6 +251,9 @@ export class SoundEngine {
 
   public playHoverTick(): void {
     if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastHoverTickAtMs < 50) return;
+    this.lastHoverTickAtMs = nowMs;
     if (this.audioContext.state === 'suspended') {
       this.audioContext.resume().catch(() => {});
     }
@@ -252,6 +273,12 @@ export class SoundEngine {
       osc.connect(gain);
       gain.connect(this.masterGain ?? ctx.destination);
 
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {}
+      };
       osc.start();
       osc.stop(now + 0.025);
     } catch {
@@ -394,13 +421,17 @@ export class SoundEngine {
     this.triggerSynthEnvelope(0.72, 0.45);
     const chords = [528, 792, 1056];
     chords.forEach((freq, idx) => {
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
+        this.chimeTimers.delete(timerId);
+        if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
         this.playHapticClick(freq, 0.28);
       }, idx * 70);
+      this.chimeTimers.add(timerId);
     });
   }
 
   private startAmbientSubBass(): void {
+    this.clearPadStopTimer();
     if (!this.audioContext) return;
     try {
       const ctx = this.audioContext;
@@ -465,6 +496,7 @@ export class SoundEngine {
   }
 
   private stopAmbientSubBass(): void {
+    this.clearPadStopTimer();
     if (!this.audioContext) return;
     const now = this.audioContext.currentTime;
     try {
@@ -475,6 +507,14 @@ export class SoundEngine {
         this.smoothParam(this.masterGain.gain, 0.0, now, 0.04);
       }
     } catch {}
+    if (this.isPadRunning) {
+      this.padStopTimer = setTimeout(() => {
+        this.padStopTimer = null;
+        if (this.isAudioMuted) {
+          this.teardownAmbientPad();
+        }
+      }, 180);
+    }
   }
 
   private teardownAmbientPad(): void {
@@ -506,6 +546,9 @@ export class SoundEngine {
   }
 
   public dispose(): void {
+    this.clearChimeTimers();
+    this.clearPadStopTimer();
+    this.lastHoverTickAtMs = -Infinity;
     this.removeUnlockListeners();
     this.teardownAmbientPad();
     if (this.masterGain) {

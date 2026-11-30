@@ -4,6 +4,7 @@ import {
   createGltfLoader,
   resolveAssetUrl,
 } from '../core/gltfLoader';
+import { disposeVRAM } from '../core/Engine';
 import { assetUrl } from '../../utils/assetUrl';
 import type { InteractiveAct } from './ActBase';
 
@@ -91,6 +92,8 @@ export class Act2Academy implements InteractiveAct {
   private studioEnvMap: THREE.Texture | null = null;
   private hasRequestedLoad: boolean = false;
   private isGlbLoaded: boolean = false;
+  private isDisposed: boolean = false;
+  private animTime: number = 0;
   private onModelLoaded?: () => void;
 
   constructor(options: Act2AcademyOptions) {
@@ -319,20 +322,25 @@ export class Act2Academy implements InteractiveAct {
   }
 
   public ensureLoaded(): void {
-    if (this.hasRequestedLoad || typeof window === 'undefined') return;
+    if (this.isDisposed || this.hasRequestedLoad || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     this.loadAcademyGLB(assetUrl('models/props/act2_academy.glb')).catch(() => {});
   }
 
   public async loadAcademyGLB(url: string = assetUrl('models/props/act2_academy.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     try {
       const resolvedUrl = resolveAssetUrl(url);
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           const root = gltf.scene;
           root.name = 'Act2AcademyGLB';
           root.position.set(0, -1.25, 0);
@@ -607,17 +615,20 @@ export class Act2Academy implements InteractiveAct {
       clampedDelta
     );
 
+    this.animTime += clampedDelta;
+
     // Keep citation rings rotating smoothly even when GLB lectern is loaded
     const rotMult = isPulsing ? 1.85 : isHoverVol3 ? 1.45 : 1.0;
     this.citationRingOuter.rotation.z += clampedDelta * 0.42 * rotMult;
     this.citationRingInner.rotation.z -= clampedDelta * 0.58 * rotMult;
 
     // Subtle breathing flicker on academic study lamp with clamped delta
-    const targetIntensity = 1.15 + Math.sin(Date.now() * 0.003) * 0.08;
+    const targetIntensity = 1.15 + Math.sin(this.animTime * 3.0) * 0.08;
     this.tomeLight.intensity += (targetIntensity - this.tomeLight.intensity) * clampedDelta * 5.0;
   }
 
   public dispose(): void {
+    this.isDisposed = true;
     this.studioEnvMap = null;
     this.tomeMesh?.geometry.dispose();
     for (const geo of this.disposableGeos) {

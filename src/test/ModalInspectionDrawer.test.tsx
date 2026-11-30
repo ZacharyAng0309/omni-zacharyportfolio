@@ -1,13 +1,19 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ModalInspectionDrawer } from '../components/ModalInspectionDrawer';
+import { NavbarHUD } from '../components/NavbarHUD';
 import { CaseStudyModal } from '../components/CaseStudyModal';
 import { PressModal } from '../components/PressModal';
 import { CASE_STUDIES } from '../data/caseStudies';
+import { resetBodyScrollLockForTests } from '../utils/bodyScrollLock';
 
 describe('Modal Components', () => {
   beforeEach(() => {
-    document.body.style.overflow = '';
+    resetBodyScrollLockForTests();
+  });
+
+  afterEach(() => {
+    resetBodyScrollLockForTests();
   });
 
   describe('ModalInspectionDrawer', () => {
@@ -152,6 +158,89 @@ describe('Modal Components', () => {
       // Unmount second drawer: body overflow restored to ''
       unmountSecond();
       expect(document.body.style.overflow).toBe('');
+    });
+
+    it('stops immediate Escape propagation in capture phase and closes only the top-most concurrent drawer', () => {
+      const bubbleListener = vi.fn();
+      window.addEventListener('keydown', bubbleListener);
+
+      const closeFirst = vi.fn();
+      const closeSecond = vi.fn();
+      try {
+        render(
+          <>
+            <ModalInspectionDrawer isOpen={true} onClose={closeFirst} title="Drawer 1">
+              <p>First</p>
+            </ModalInspectionDrawer>
+            <ModalInspectionDrawer isOpen={true} onClose={closeSecond} title="Drawer 2">
+              <p>Second</p>
+            </ModalInspectionDrawer>
+          </>
+        );
+
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(closeSecond).toHaveBeenCalledTimes(1);
+        expect(closeFirst).not.toHaveBeenCalled();
+        expect(bubbleListener).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('keydown', bubbleListener);
+      }
+    });
+
+    it('does not restore focus to an inert trigger element on close', () => {
+      const triggerBtn = document.createElement('button');
+      triggerBtn.textContent = 'Trigger';
+      document.body.appendChild(triggerBtn);
+      triggerBtn.focus();
+
+      const { rerender } = render(
+        <ModalInspectionDrawer isOpen={true} onClose={vi.fn()} title="Inert Guard Modal">
+          <button>Inside</button>
+        </ModalInspectionDrawer>
+      );
+
+      triggerBtn.setAttribute('inert', '');
+      const focusSpy = vi.spyOn(triggerBtn, 'focus');
+
+      rerender(
+        <ModalInspectionDrawer isOpen={false} onClose={vi.fn()} title="Inert Guard Modal">
+          <button>Inside</button>
+        </ModalInspectionDrawer>
+      );
+
+      expect(focusSpy).not.toHaveBeenCalled();
+      document.body.removeChild(triggerBtn);
+    });
+
+    it('preserves shared body scroll lock when closing ModalInspectionDrawer while NavbarHUD mobile menu stays open (REF-24)', () => {
+      document.body.style.overflow = 'clip';
+
+      const { unmount: unmountModal } = render(
+        <ModalInspectionDrawer isOpen={true} onClose={vi.fn()} title="Concurrent Lock Modal">
+          <button>Action</button>
+        </ModalInspectionDrawer>
+      );
+      expect(document.body.style.overflow).toBe('hidden');
+
+      const { unmount: unmountNav } = render(
+        <NavbarHUD
+          activeSection="hero"
+          isReducedMotion={false}
+          onToggleReducedMotion={vi.fn()}
+        />
+      );
+      fireEvent.click(screen.getByLabelText('Open Navigation Menu'));
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Unmount modal while mobile nav menu is still open -> overflow remains 'hidden'
+      unmountModal();
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Closing mobile nav menu releases final lock -> restores original 'clip'
+      fireEvent.click(screen.getByTestId('mobile-menu-backdrop'));
+      expect(document.body.style.overflow).toBe('clip');
+
+      unmountNav();
     });
   });
 

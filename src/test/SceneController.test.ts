@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createElement } from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import * as THREE from 'three';
 import { SceneController, PortfolioEngine } from '../graphics/SceneController';
+import { Engine } from '../graphics/core/Engine';
+import { DepthPortraitMesh } from '../graphics/persona/DepthPortraitMesh';
 import { SpatialStageControlDock } from '../components/SpatialStageControlDock';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SCAN_MATERIAL } from '../domain/contracts';
@@ -328,6 +330,8 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
       expect(removeSpy).toHaveBeenCalledWith('pointerdown', expect.any(Function));
       expect(removeSpy).toHaveBeenCalledWith('pointermove', expect.any(Function));
       expect(removeSpy).toHaveBeenCalledWith('pointerup', expect.any(Function));
+      expect(removeSpy).toHaveBeenCalledWith('pointercancel', expect.any(Function));
+      expect(removeSpy).toHaveBeenCalledWith('blur', expect.any(Function));
       removeSpy.mockRestore();
     });
   });
@@ -518,12 +522,16 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
       document.body.appendChild(sheetDiv);
 
       button.dispatchEvent(new MouseEvent('pointerdown', { clientX: centerX, clientY: centerY, bubbles: true }));
+      button.dispatchEvent(new MouseEvent('pointerup', { clientX: centerX, clientY: centerY, bubbles: true }));
       sheetDiv.dispatchEvent(new MouseEvent('pointerdown', { clientX: centerX, clientY: centerY, bubbles: true }));
+      sheetDiv.dispatchEvent(new MouseEvent('pointerup', { clientX: centerX, clientY: centerY, bubbles: true }));
       expect(onSelectCaseStudyNode).not.toHaveBeenCalled();
 
-      // 2. Clicking the actual 3D WebGL canvas at the same coordinates MUST hit the target cleanly
+      // 2. Clicking the actual 3D WebGL canvas at the same coordinates MUST hit on pointerup (not pointerdown)
       const canvasEl = controller.getEngine().getDomElement();
       canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: centerX, clientY: centerY, bubbles: true }));
+      expect(onSelectCaseStudyNode).toHaveBeenCalledTimes(0);
+      canvasEl.dispatchEvent(new MouseEvent('pointerup', { clientX: centerX, clientY: centerY, bubbles: true }));
       expect(onSelectCaseStudyNode).toHaveBeenCalledTimes(1);
       expect(onSelectCaseStudyNode).toHaveBeenCalledWith('hireti');
 
@@ -3776,6 +3784,147 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
       controller.dispose();
     });
 
+    it('syncs SpatialStageControlDock Act 1 & Act 5 explode state bidirectionally with SceneController (REF-03)', () => {
+      const controller = new SceneController(container);
+      controller.updateScroll(0.0);
+      controller.animateTick(0.016);
+
+      // 1. Act 1: selectSubTarget('strategy-table') updates Dock to Collapse Core / aria-pressed="true"
+      const { unmount: unmountHero } = render(
+        createElement(SpatialStageControlDock, { activeSection: 'hero', controller })
+      );
+      const heroBtn = screen.getByTestId('trigger-3d-gesture-btn');
+      expect(heroBtn.textContent).toContain('Explode Core');
+      expect(heroBtn.getAttribute('aria-pressed')).toBe('false');
+
+      act(() => {
+        controller.selectSubTarget(0, 'strategy-table');
+      });
+      expect(controller.isEngineExplodedState()).toBe(true);
+      expect(heroBtn.textContent).toContain('Collapse Core');
+      expect(heroBtn.getAttribute('aria-pressed')).toBe('true');
+
+      // Clicking Dock button collapses Act 1 core and resets label
+      act(() => {
+        fireEvent.click(heroBtn);
+      });
+      expect(controller.isEngineExplodedState()).toBe(false);
+      expect(heroBtn.textContent).toContain('Explode Core');
+      expect(heroBtn.getAttribute('aria-pressed')).toBe('false');
+      unmountHero();
+
+      // 2. Cross-act regression: at Act 5 scroll (0.80), selectSubTarget(0, 'strategy-table') targets Act 1 ONLY
+      controller.updateScroll(0.80);
+      controller.animateTick(0.016);
+      act(() => {
+        controller.selectSubTarget(0, 'strategy-table');
+      });
+      expect(controller.isEngineExplodedState()).toBe(true);
+      expect(controller.isFrontierStrataExplodedState()).toBe(false);
+
+      // 3. Act 5: selectSubTarget(4, 'hireti-sweetzerland') explodes Act 5 strata & syncs Dock to Collapse Strata
+      const { unmount: unmountAct5 } = render(
+        createElement(SpatialStageControlDock, { activeSection: 'ai-solutions', controller })
+      );
+      const act5Btn = screen.getByTestId('trigger-3d-gesture-btn');
+      expect(act5Btn.textContent).toContain('Explode Strata');
+      expect(act5Btn.getAttribute('aria-pressed')).toBe('false');
+
+      act(() => {
+        controller.selectSubTarget(4, 'hireti-sweetzerland');
+      });
+      expect(controller.isFrontierStrataExplodedState()).toBe(true);
+      expect(act5Btn.textContent).toContain('Collapse Strata');
+      expect(act5Btn.getAttribute('aria-pressed')).toBe('true');
+
+      // Clicking Dock button collapses Act 5 strata
+      act(() => {
+        fireEvent.click(act5Btn);
+      });
+      expect(controller.isFrontierStrataExplodedState()).toBe(false);
+      expect(act5Btn.textContent).toContain('Explode Strata');
+      expect(act5Btn.getAttribute('aria-pressed')).toBe('false');
+      unmountAct5();
+
+      // 4. Late mount: pre-exploded Act 5 before rendering Dock initializes to Collapse Strata
+      controller.animateTick(0.1);
+      controller.triggerSceneAction('deploy_reactor');
+      expect(controller.isFrontierStrataExplodedState()).toBe(true);
+      const { unmount: unmountLate } = render(
+        createElement(SpatialStageControlDock, { activeSection: 'ai-solutions', controller })
+      );
+      const lateBtn = screen.getByTestId('trigger-3d-gesture-btn');
+      expect(lateBtn.textContent).toContain('Collapse Strata');
+      expect(lateBtn.getAttribute('aria-pressed')).toBe('true');
+      unmountLate();
+
+      controller.dispose();
+    });
+
+    it('dispatches SoundEngine cues once per SpatialStageControlDock click and debounces synchronous badge_surge/cosmic_pulse dual-dispatch (REF-03)', () => {
+      const controller = new SceneController(container);
+      const sound = controller.getSoundEngine();
+      const hapticSpy = vi.spyOn(sound, 'playHapticClick');
+      const humSpy = vi.spyOn(sound, 'playHarmonicHum');
+      const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+
+      try {
+        // 1. Vault (Act 3): Dock click triggers playHapticClick(660, 0.06) once & does NOT dispatch portfolio:scene_action
+        controller.updateScroll(0.40);
+        controller.animateTick(0.016);
+        const { unmount: unmountVault } = render(
+          createElement(SpatialStageControlDock, { activeSection: 'vault', controller })
+        );
+        act(() => {
+          fireEvent.click(screen.getByTestId('trigger-3d-gesture-btn'));
+        });
+        expect(hapticSpy).toHaveBeenCalledTimes(1);
+        expect(hapticSpy).toHaveBeenCalledWith(660, 0.06);
+        const sceneActionDispatchesVault = dispatchSpy.mock.calls.filter(
+          ([ev]) => ev instanceof CustomEvent && ev.type === 'portfolio:scene_action'
+        );
+        expect(sceneActionDispatchesVault).toHaveLength(0);
+        unmountVault();
+
+        // 2. Contact (Act 6): Dock click triggers playHarmonicHum(110, 0.4) once & does NOT dispatch portfolio:scene_action
+        controller.updateScroll(1.0);
+        controller.animateTick(0.016);
+        const { unmount: unmountContact } = render(
+          createElement(SpatialStageControlDock, { activeSection: 'contact', controller })
+        );
+        act(() => {
+          fireEvent.click(screen.getByTestId('trigger-3d-gesture-btn'));
+        });
+        expect(humSpy).toHaveBeenCalledTimes(1);
+        expect(humSpy).toHaveBeenCalledWith(110, 0.4);
+        const sceneActionDispatchesContact = dispatchSpy.mock.calls.filter(
+          ([ev]) => ev instanceof CustomEvent && ev.type === 'portfolio:scene_action'
+        );
+        expect(sceneActionDispatchesContact).toHaveLength(0);
+        unmountContact();
+
+        // 3. Direct synchronous dual-dispatch after >= 0.1s virtual time fires each SoundEngine cue only once
+        hapticSpy.mockClear();
+        humSpy.mockClear();
+        controller.animateTick(0.12);
+
+        controller.triggerSceneAction('badge_surge', { section: 'vault' });
+        window.dispatchEvent(
+          new CustomEvent('portfolio:scene_action', { detail: { action: 'badge_surge', section: 'vault' } })
+        );
+        expect(hapticSpy).toHaveBeenCalledTimes(1);
+
+        controller.triggerSceneAction('cosmic_pulse', { section: 'contact' });
+        window.dispatchEvent(
+          new CustomEvent('portfolio:scene_action', { detail: { action: 'cosmic_pulse', section: 'contact' } })
+        );
+        expect(humSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        dispatchSpy.mockRestore();
+        controller.dispose();
+      }
+    });
+
     it('guards updateScroll against NaN/Infinity without poisoning scrollProgress or scrollVelocity', () => {
       const controller = new SceneController(container);
       controller.updateScroll(0.10);
@@ -3851,6 +4000,665 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
       expect(controller.isFrontierStrataExplodedState()).toBe(false);
 
       controller.dispose();
+    });
+
+    it('separates Act 1 drag (>5px) from click raycast (<=5px) including drag-out-and-back latch (REF-07)', () => {
+      const onSelectSubTarget = vi.fn();
+      const controller = new SceneController(container, { onSelectSubTarget });
+      controller.setReducedMotion(false);
+
+      const coreGroup = controller.getEnterpriseAIEngine();
+      expect(coreGroup).not.toBeNull();
+      const cam = controller.getCamera();
+      controller.getScene().updateMatrixWorld(true);
+      cam.updateMatrixWorld(true);
+
+      const camWorldPos = new THREE.Vector3();
+      const camWorldDir = new THREE.Vector3();
+      cam.getWorldPosition(camWorldPos);
+      cam.getWorldDirection(camWorldDir);
+      const hitWorld = camWorldPos.clone().add(camWorldDir.multiplyScalar(2.0));
+      coreGroup!.worldToLocal(hitWorld);
+
+      const subTargetPlane = new THREE.Mesh(
+        new THREE.BoxGeometry(10, 10, 0.5),
+        new THREE.MeshBasicMaterial()
+      );
+      subTargetPlane.position.copy(hitWorld);
+      subTargetPlane.userData = { type: 'subTargetProp', actIndex: 0, subTargetId: 'strategy-table' };
+      coreGroup!.add(subTargetPlane);
+      controller.getScene().updateMatrixWorld(true);
+
+      const width = container.clientWidth || window.innerWidth;
+      const height = container.clientHeight || window.innerHeight;
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const canvasEl = controller.getEngine().getDomElement();
+
+      // 1. Drag +40px -> rotates core without firing selectSubTarget
+      canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 40, clientY: cy, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: cx + 40, clientY: cy, button: 0, bubbles: true }));
+      controller.animateTick(0.016);
+      expect(coreGroup!.rotation.y).toBeGreaterThan(0.1);
+      expect(onSelectSubTarget).not.toHaveBeenCalled();
+      expect(controller.getActiveSubTarget()).toBeNull();
+
+      // 2. Drag out (+40px) and back (+1px) -> pointerDragExceeded latch blocks click raycast
+      canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 40, clientY: cy, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 1, clientY: cy, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: cx + 1, clientY: cy, button: 0, bubbles: true }));
+      expect(onSelectSubTarget).not.toHaveBeenCalled();
+
+      // 3. Non-primary button (button === 2) does not drag or trigger raycast
+      const rotBeforeRightClick = coreGroup!.rotation.y;
+      canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 2, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 30, clientY: cy, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: cx + 30, clientY: cy, button: 2, bubbles: true }));
+      expect(coreGroup!.rotation.y).toBe(rotBeforeRightClick);
+      expect(onSelectSubTarget).not.toHaveBeenCalled();
+
+      // 4. Micro-jitter click (<= 3px travel) -> pointerdown does not select, pointerup selects subTarget
+      canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 2, clientY: cy + 1, bubbles: true }));
+      expect(onSelectSubTarget).not.toHaveBeenCalled();
+      canvasEl.dispatchEvent(new MouseEvent('pointerup', { clientX: cx + 2, clientY: cy + 1, button: 0, bubbles: true }));
+      expect(onSelectSubTarget).toHaveBeenCalledTimes(1);
+      expect(onSelectSubTarget).toHaveBeenCalledWith(0, 'strategy-table');
+
+      controller.dispose();
+    });
+
+    it('gates Act 1 drag to scrollProgress <= 0.16 && !isSheetOpen and clears state on pointercancel and window.blur (REF-07)', () => {
+      const controller = new SceneController(container);
+      controller.setReducedMotion(false);
+
+      const coreGroup = controller.getEnterpriseAIEngine()!;
+      const cam = controller.getCamera();
+      controller.getScene().updateMatrixWorld(true);
+      cam.updateMatrixWorld(true);
+
+      const camWorldPos = new THREE.Vector3();
+      const camWorldDir = new THREE.Vector3();
+      cam.getWorldPosition(camWorldPos);
+      cam.getWorldDirection(camWorldDir);
+      const hitWorld = camWorldPos.clone().add(camWorldDir.multiplyScalar(2.0));
+      coreGroup.worldToLocal(hitWorld);
+
+      const subTargetPlane = new THREE.Mesh(
+        new THREE.BoxGeometry(10, 10, 0.5),
+        new THREE.MeshBasicMaterial()
+      );
+      subTargetPlane.position.copy(hitWorld);
+      subTargetPlane.userData = { type: 'subTargetProp', actIndex: 0, subTargetId: 'strategy-table' };
+      coreGroup.add(subTargetPlane);
+      controller.getScene().updateMatrixWorld(true);
+
+      const width = container.clientWidth || window.innerWidth;
+      const height = container.clientHeight || window.innerHeight;
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const canvasEl = controller.getEngine().getDomElement();
+
+      // 1. Sheet open blocks Act 1 drag
+      controller.setSheetOpen(true);
+      const rotBeforeSheetDrag = coreGroup.rotation.y;
+      canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 50, clientY: cy, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: cx + 50, clientY: cy, button: 0, bubbles: true }));
+      controller.animateTick(0.016);
+      expect(coreGroup.rotation.y).toBe(rotBeforeSheetDrag);
+
+      // 2. scrollProgress > 0.16 blocks Act 1 drag
+      controller.setSheetOpen(false);
+      controller.updateScroll(0.25);
+      const rotBeforeScrollDrag = coreGroup.rotation.y;
+      canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 50, clientY: cy, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: cx + 50, clientY: cy, button: 0, bubbles: true }));
+      controller.animateTick(0.016);
+      expect(coreGroup.rotation.y).toBe(rotBeforeScrollDrag);
+
+      // Return to Act 1
+      controller.updateScroll(0);
+      controller.animateTick(0.016);
+
+      // 3. pointercancel resets isPointerDown so drag stops and hover raycasts resume
+      const nowSpy = vi.spyOn(performance, 'now');
+      let fakeNow = 1000;
+      nowSpy.mockImplementation(() => fakeNow);
+
+      try {
+        const rotBeforeCancel = coreGroup.rotation.y;
+        canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+        window.dispatchEvent(new Event('pointercancel'));
+        fakeNow += 100;
+        window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx, clientY: cy, bubbles: true }));
+        controller.animateTick(0.016);
+        expect(coreGroup.rotation.y).toBe(rotBeforeCancel);
+        expect(document.body.dataset.hoveredProp).toBe('strategy-table');
+
+        // 4. window.blur clears hoveredProp and resets isPointerDown so subsequent hover works
+        canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+        window.dispatchEvent(new Event('blur'));
+        expect(document.body.dataset.hoveredProp).toBeUndefined();
+        fakeNow += 100;
+        window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 1, clientY: cy, bubbles: true }));
+        controller.animateTick(0.016);
+        expect(coreGroup.rotation.y).toBe(rotBeforeCancel);
+        expect(document.body.dataset.hoveredProp).toBe('strategy-table');
+      } finally {
+        nowSpy.mockRestore();
+      }
+
+      controller.dispose();
+    });
+
+    it('applies frame-rate-independent exponential inertia and zeroes inertia under isReducedMotion (REF-07)', () => {
+      // Run 60Hz and 30Hz controllers sequentially so shared window pointer listeners do not cross-trigger
+      const c60 = new SceneController(container);
+      c60.setReducedMotion(false);
+      const canvas60 = c60.getEngine().getDomElement();
+      canvas60.dispatchEvent(new MouseEvent('pointerdown', { clientX: 200, clientY: 200, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 280, clientY: 200, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 280, clientY: 200, button: 0, bubbles: true }));
+      for (let i = 0; i < 60; i++) c60.animateTick(1 / 60);
+      const rot60 = c60.getEnterpriseAIEngine()!.rotation.y;
+      c60.dispose();
+
+      const c30 = new SceneController(container);
+      c30.setReducedMotion(false);
+      const canvas30 = c30.getEngine().getDomElement();
+      canvas30.dispatchEvent(new MouseEvent('pointerdown', { clientX: 200, clientY: 200, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 280, clientY: 200, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 280, clientY: 200, button: 0, bubbles: true }));
+      for (let i = 0; i < 30; i++) c30.animateTick(1 / 30);
+      const rot30 = c30.getEnterpriseAIEngine()!.rotation.y;
+      c30.dispose();
+
+      expect(rot60).toBeGreaterThan(0.5);
+      expect(rot30).toBeCloseTo(rot60, 4);
+
+      // isReducedMotion zeroes post-release inertia velocity immediately
+      const cReduced = new SceneController(container);
+      cReduced.setReducedMotion(true);
+      const canvasReduced = cReduced.getEngine().getDomElement();
+      canvasReduced.dispatchEvent(new MouseEvent('pointerdown', { clientX: 200, clientY: 200, button: 0, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 260, clientY: 200, bubbles: true }));
+      cReduced.animateTick(0.016);
+      const rotAtUp = cReduced.getEnterpriseAIEngine()!.rotation.y;
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 260, clientY: 200, button: 0, bubbles: true }));
+      for (let i = 0; i < 10; i++) cReduced.animateTick(0.016);
+      expect(cReduced.getEnterpriseAIEngine()!.rotation.y).toBe(rotAtUp);
+
+      cReduced.dispose();
+    });
+  });
+
+  describe('Wave 3 Lifecycle, Framing, Audio, Companion v4.3 & Scroll Pointer Hardening', () => {
+    function buildCompanionFixture() {
+      const compGroup = new THREE.Group();
+      const neckBone = new THREE.Bone();
+      neckBone.name = 'Neck';
+      const headBone = new THREE.Bone();
+      headBone.name = 'Head';
+      neckBone.add(headBone);
+      compGroup.add(neckBone);
+
+      const mkClip = (name: string, duration: number) =>
+        new THREE.AnimationClip(name, duration, [
+          new THREE.QuaternionKeyframeTrack('Head.quaternion', [0, duration], [0, 0, 0, 1, 0, 0, 0, 1]),
+        ]);
+
+      const clips = [
+        mkClip('Idle_Breathing', 3.0),
+        mkClip('Walk_Forward', 1.0),
+        mkClip('Gesture_Present', 2.0),
+        mkClip('Turn_Greet', 2.0),
+        mkClip('Intro_Welcome', 3.0),
+        mkClip('Gesture_Usher', 2.5),
+        mkClip('Idle_Confident_Shift', 4.0),
+      ];
+      return { compGroup, headBone, clips };
+    }
+
+    it('disposes late-arriving companion GLB via disposeVRAM when SceneController is disposed before load settles (REF-12)', async () => {
+      const capturedLoads: Array<{ url: string; onLoad: (gltf: { scene: THREE.Group; animations: THREE.AnimationClip[] }) => void }> = [];
+      const loadSpy = vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation(
+        function (url: string, onLoad: (gltf: unknown) => void) {
+          capturedLoads.push({
+            url,
+            onLoad: onLoad as (gltf: { scene: THREE.Group; animations: THREE.AnimationClip[] }) => void,
+          });
+        } as unknown as typeof GLTFLoader.prototype.load
+      );
+
+      try {
+        const controller = new SceneController(container);
+        await vi.waitFor(() => {
+          expect(capturedLoads.some((c) => c.url.includes('zachary_companion.glb'))).toBe(true);
+        });
+
+        const companionReq = capturedLoads.find((c) => c.url.includes('zachary_companion.glb'));
+        expect(companionReq).toBeDefined();
+
+        const mockScene = new THREE.Group();
+        const geo = new THREE.BoxGeometry(0.3, 0.3, 0.3);
+        const tex = new THREE.Texture();
+        const mat = new THREE.MeshStandardMaterial({ map: tex });
+        mockScene.add(new THREE.Mesh(geo, mat));
+        const geoSpy = vi.spyOn(geo, 'dispose');
+        const matSpy = vi.spyOn(mat, 'dispose');
+        const texSpy = vi.spyOn(tex, 'dispose');
+
+        controller.dispose();
+        companionReq!.onLoad({ scene: mockScene, animations: [] });
+
+        expect(controller.getStylizedCompanionModel()).toBeNull();
+        expect(geoSpy).toHaveBeenCalledTimes(1);
+        expect(matSpy).toHaveBeenCalledTimes(1);
+        expect(texSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        loadSpy.mockRestore();
+      }
+    });
+
+    it('initializes mobile avatarRig.scale (0.75) on frame 0 while keeping Act 1 StudioGroup at world scale 1.0 and companion feet grounded (REF-13)', () => {
+      Object.defineProperty(container, 'clientWidth', { value: 375, configurable: true });
+      Object.defineProperty(container, 'clientHeight', { value: 812, configurable: true });
+
+      const controller = new SceneController(container);
+      const { compGroup, clips } = buildCompanionFixture();
+      controller.applyLoadedStylizedCompanion({ scene: compGroup, animations: clips });
+      controller.setReducedMotion(true);
+
+      // Frame 0 (before any resize()) already has 0.75 mobile rig scale and 1.0 StudioGroup world scale
+      expect(controller.getAvatarRig().scale.x).toBe(0.75);
+      const studioGroup = controller.getAvatarRig().getObjectByName('StudioGroup')!;
+      expect(studioGroup).toBeDefined();
+
+      controller.animateTick(0.016);
+      controller.getScene().updateMatrixWorld(true);
+
+      const studioWorldScale = new THREE.Vector3();
+      const studioWorldPos = new THREE.Vector3();
+      studioGroup.getWorldScale(studioWorldScale);
+      studioGroup.getWorldPosition(studioWorldPos);
+      expect(studioWorldScale.x).toBeCloseTo(1.0, 4);
+      expect(studioWorldPos.x).toBeCloseTo(1.35, 3);
+      expect(studioWorldPos.y).toBeCloseTo(0.0, 3);
+      expect(studioWorldPos.z).toBeCloseTo(5.10, 3);
+
+      const compWorldPos = new THREE.Vector3();
+      controller.getStylizedCompanionModel()!.getWorldPosition(compWorldPos);
+      expect(compWorldPos.y).toBeCloseTo(-1.31, 2);
+
+      // Scroll to Act 2 plinth (Y = -1.45) and verify mobile feet stay flush at -1.45
+      controller.updateScroll(0.20);
+      controller.animateTick(0.016);
+      controller.getScene().updateMatrixWorld(true);
+      controller.getStylizedCompanionModel()!.getWorldPosition(compWorldPos);
+      expect(compWorldPos.y).toBeCloseTo(-1.45, 2);
+
+      controller.dispose();
+    });
+
+    it('activates Gesture_Present when Act 5 strata explode and expires Act3 badge surge deterministically with delta (REF-14)', () => {
+      const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      try {
+        const controller = new SceneController(container);
+        const { compGroup, clips } = buildCompanionFixture();
+        controller.applyLoadedStylizedCompanion({ scene: compGroup, animations: clips });
+        controller.setReducedMotion(false);
+        controller.triggerSceneAction('reset_pose');
+        controller.updateScroll(0.80);
+
+        controller.triggerSceneAction('deploy_reactor', { exploded: true, immediate: true });
+        controller.animateTick(0.016);
+        expect(controller.isFrontierStrataExplodedState()).toBe(true);
+        expect(controller.getCompanionActionState()).toBe('present');
+        expect(controller.getCompanionActiveClip()).toBe('Gesture_Present');
+
+        controller.triggerSceneAction('deploy_reactor', { exploded: false, immediate: true });
+        controller.animateTick(0.016);
+        expect(controller.isFrontierStrataExplodedState()).toBe(false);
+        expect(controller.getCompanionActionState()).toBe('idle');
+
+        // Act 3 badge surge expires in 3.0s via animateTick(1.0) x 3 even with frozen Date.now()
+        controller.updateScroll(0.40);
+        controller.triggerSceneAction('badge_surge', { immediate: true });
+        expect(controller.getBadgeSurgeUntil()).toBeGreaterThan(0);
+        controller.animateTick(1.0);
+        expect(controller.getBadgeSurgeUntil()).toBeCloseTo(2.0, 5);
+        controller.animateTick(1.0);
+        controller.animateTick(1.0);
+        expect(controller.getBadgeSurgeUntil()).toBe(0);
+
+        controller.dispose();
+      } finally {
+        dateNowSpy.mockRestore();
+      }
+    });
+
+    it('fires act transition audio at corridor midpoint w >= 0.5 while delaying Act 6 arrival greet until stIdx === 5 (REF-18)', () => {
+      const controller = new SceneController(container);
+      const { compGroup, clips } = buildCompanionFixture();
+      controller.applyLoadedStylizedCompanion({ scene: compGroup, animations: clips });
+      controller.setReducedMotion(false);
+
+      const transitionSpy = vi.spyOn(controller.getSoundEngine(), 'playActTransition');
+
+      controller.updateScroll(0.08);
+      controller.animateTick(0.016);
+      expect(transitionSpy).not.toHaveBeenCalled();
+
+      // sp = 0.121 -> stIdx = 0, w >= 0.5 -> HUD & audio transition together to Act 2 (idx 1)
+      controller.updateScroll(0.121);
+      controller.animateTick(0.016);
+      expect(transitionSpy).toHaveBeenCalledTimes(1);
+      expect(transitionSpy).toHaveBeenCalledWith(0, 1);
+
+      // sp = 0.80 -> Act 5 (idx 4), then sp = 0.92 -> stIdx = 4, w = 0.5 -> audio transitions (4 -> 5), while Act 6 Turn_Greet waits for stIdx === 5
+      controller.updateScroll(0.80);
+      controller.animateTick(0.016);
+      controller.updateScroll(0.92);
+      controller.animateTick(0.016);
+      expect(transitionSpy).toHaveBeenLastCalledWith(4, 5);
+      expect(controller.getCompanionActiveClip()).toBe('Walk_Forward');
+
+      // Crossing into Act 6 dwell (sp = 1.0 -> stIdx = 5) triggers 2.0s Turn_Greet
+      controller.updateScroll(1.0);
+      controller.animateTick(0.016);
+      expect(controller.getCompanionActiveClip()).toBe('Turn_Greet');
+
+      controller.dispose();
+    });
+
+    it('bounds sheet-open Gesture_Usher to 2.5s while preserving head-gaze, aligns Turn_Greet to 2.0s, and passes warp = false to crossFadeTo (REF-19)', () => {
+      const crossFadeSpy = vi.spyOn(THREE.AnimationAction.prototype, 'crossFadeTo');
+      try {
+        const controller = new SceneController(container);
+        const { compGroup, headBone, clips } = buildCompanionFixture();
+        controller.applyLoadedStylizedCompanion({ scene: compGroup, animations: clips });
+        controller.setReducedMotion(false);
+        controller.triggerSceneAction('reset_pose');
+        controller.animateTick(0.016);
+
+        // Opening sheet triggers 2.5s Gesture_Usher with warp = false crossfade, then settles to Idle_Breathing
+        controller.setSheetOpen(true);
+        controller.animateTick(0.016);
+        expect(controller.getCompanionActiveClip()).toBe('Gesture_Usher');
+        expect(controller.getCompanionActionState()).toBe('usher');
+        expect(crossFadeSpy).toHaveBeenCalledWith(expect.anything(), 0.3, false);
+
+        controller.animateTick(1.5);
+        expect(controller.getCompanionActiveClip()).toBe('Gesture_Usher');
+        controller.animateTick(1.1);
+        expect(controller.getCompanionActiveClip()).toBe('Idle_Breathing');
+        expect(controller.getCompanionActionState()).toBe('idle');
+
+        // Switching sub-target while sheet is open refreshes 2.5s usher pulse and keeps head-gaze after settling
+        controller.updateScroll(1.0);
+        controller.animateTick(2.1); // expire Act 6 arrival Turn_Greet
+        expect(controller.getCompanionActiveClip()).toBe('Idle_Breathing');
+
+        controller.selectSubTarget(5, 'direct-dispatch', { emitCallback: false }); // 2.0s handshake_wave + 2.5s sheetUsherUntil
+        controller.animateTick(1.9);
+        expect(controller.getCompanionActiveClip()).toBe('Turn_Greet');
+        controller.animateTick(0.2); // 2.1s -> Turn_Greet expired, refreshed Gesture_Usher active until 2.5s
+        expect(controller.getCompanionActiveClip()).toBe('Gesture_Usher');
+        expect(controller.getCompanionActionState()).toBe('usher');
+
+        // Past 2.5s -> settles cleanly to Idle_Breathing while activeSubTarget head-gaze remains active
+        controller.animateTick(0.5);
+        expect(controller.getCompanionActiveClip()).toBe('Idle_Breathing');
+        expect(controller.getCompanionActionState()).toBe('idle');
+        expect(Math.abs(headBone.rotation.y)).toBeGreaterThan(0.005);
+
+        // Align handshake_wave & Act 6 arrival Turn_Greet to 2.0s
+        controller.clearSubTargetFocus();
+        controller.setSheetOpen(false);
+        controller.updateScroll(0.0);
+        controller.animateTick(0.016);
+        controller.triggerSceneAction('handshake_wave');
+        controller.animateTick(1.9);
+        expect(controller.getCompanionActiveClip()).toBe('Turn_Greet');
+        controller.animateTick(0.15);
+        expect(controller.getCompanionActiveClip()).toBe('Idle_Breathing');
+
+        controller.updateScroll(1.0);
+        controller.animateTick(1.9);
+        expect(controller.getCompanionActiveClip()).toBe('Turn_Greet');
+        controller.animateTick(0.15);
+        expect(controller.getCompanionActiveClip()).toBe('Idle_Breathing');
+
+        controller.dispose();
+      } finally {
+        crossFadeSpy.mockRestore();
+      }
+    });
+
+    it('resets stale pointer-down state when updateScroll advances past 0.16 (Wave 2 hardening)', () => {
+      const controller = new SceneController(container);
+      const canvasEl = controller.getEngine().getDomElement();
+      const coreGroup = controller.getEnterpriseAIEngine()!;
+      controller.animateTick(0.016);
+
+      const target = new THREE.Vector3(-1.30, -0.18, 0.05);
+      controller.getAvatarRig().localToWorld(target);
+      target.project(controller.getCamera());
+      const cx = ((target.x + 1) * 0.5) * 1024;
+      const cy = ((1 - target.y) * 0.5) * 768;
+
+      const rotBefore = coreGroup.rotation.y;
+      canvasEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: cx, clientY: cy, button: 0, bubbles: true }));
+      controller.updateScroll(0.25);
+      controller.updateScroll(0.0);
+
+      const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(2000);
+      try {
+        window.dispatchEvent(new MouseEvent('pointermove', { clientX: cx + 40, clientY: cy, bubbles: true }));
+        controller.animateTick(0.016);
+        // Should NOT rotate Act 1 core because updateScroll(>0.16) cleared isPointerDown
+        expect(coreGroup.rotation.y).toBe(rotBefore);
+      } finally {
+        nowSpy.mockRestore();
+      }
+
+      controller.dispose();
+    });
+  });
+
+  describe('Wave 4 P3 Engine, Shader & Debug Encapsulation (REF-20, REF-21, REF-24)', () => {
+    it('REF-20: DepthPortraitMesh removes dead dFdx/dFdy norm derivative and guards late TextureLoader onLoad after dispose', () => {
+      let capturedOnLoad: ((tex: THREE.Texture) => void) | undefined;
+      const loadSpy = vi
+        .spyOn(THREE.TextureLoader.prototype, 'load')
+        .mockImplementation((_url, onLoad) => {
+          capturedOnLoad = onLoad;
+          return new THREE.Texture();
+        });
+
+      try {
+        const portrait = new DepthPortraitMesh({ lazy: true });
+        const mat = portrait.getMesh().material as THREE.ShaderMaterial;
+
+        expect(mat.fragmentShader).not.toContain('dFdx');
+        expect(mat.fragmentShader).not.toContain('dFdy');
+        expect(mat.fragmentShader).not.toContain('vec3 norm');
+
+        portrait.ensureLoaded();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+        expect(capturedOnLoad).toBeTypeOf('function');
+
+        portrait.dispose();
+        expect(mat.uniforms['uTexture']?.value).toBeNull();
+
+        const lateTexture = new THREE.Texture();
+        const disposeSpy = vi.spyOn(lateTexture, 'dispose');
+        capturedOnLoad?.(lateTexture);
+
+        expect(disposeSpy).toHaveBeenCalledTimes(1);
+        expect(mat.uniforms['uTexture']?.value).toBeNull();
+
+        // ensureLoaded and update after dispose are no-ops
+        portrait.ensureLoaded();
+        expect(loadSpy).toHaveBeenCalledTimes(1);
+        const timeBefore = Number(mat.uniforms['uTime']?.value ?? 0);
+        portrait.update(0.5, 0.5, 0.5);
+        expect(mat.uniforms['uTime']?.value).toBe(timeBefore);
+      } finally {
+        loadSpy.mockRestore();
+      }
+    });
+
+    it('REF-21: Engine.getBackend() always returns webgl2 while isWebGPUSupported() tracks navigator.gpu', () => {
+      const originalDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+
+      try {
+        Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+        const gpuEngine = new Engine({ container });
+        expect(gpuEngine.getBackend()).toBe('webgl2');
+        expect(gpuEngine.isWebGPUSupported()).toBe(true);
+        gpuEngine.dispose();
+
+        const gpuController = new SceneController(container);
+        expect(gpuController.getBackend()).toBe('webgl2');
+        expect(gpuController.isWebGPUSupported()).toBe(true);
+        gpuController.dispose();
+
+        Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+        const noGpuEngine = new Engine({ container });
+        expect(noGpuEngine.getBackend()).toBe('webgl2');
+        expect(noGpuEngine.isWebGPUSupported()).toBe(false);
+        noGpuEngine.dispose();
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(navigator, 'gpu', originalDescriptor);
+        } else {
+          delete (navigator as unknown as { gpu?: unknown }).gpu;
+        }
+      }
+    });
+
+    it('REF-21: Engine and SceneController survive a throwing navigator.gpu getter and fall back to webgl2', () => {
+      const originalDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+
+      try {
+        Object.defineProperty(navigator, 'gpu', {
+          get() {
+            throw new Error('SecurityError: navigator.gpu getter blocked');
+          },
+          configurable: true,
+        });
+
+        const engine = new Engine({ container });
+        expect(engine.getBackend()).toBe('webgl2');
+        expect(engine.isWebGPUSupported()).toBe(false);
+        engine.dispose();
+
+        const controller = new SceneController(container);
+        expect(controller.getBackend()).toBe('webgl2');
+        expect(controller.isWebGPUSupported()).toBe(false);
+        controller.dispose();
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(navigator, 'gpu', originalDescriptor);
+        } else {
+          delete (navigator as unknown as { gpu?: unknown }).gpu;
+        }
+      }
+    });
+
+    it('REF-21: SceneController render loop catches transient WebGL render exceptions, bounds logging, and continues RAF frames', () => {
+      const controller = new SceneController(container);
+      controller.setReducedMotion(false);
+      const renderer = controller.getRenderer();
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const renderSpy = vi.spyOn(renderer, 'render');
+
+      try {
+        renderSpy.mockImplementationOnce(() => {
+          throw new Error('Simulated WebGL error');
+        });
+
+        const animateFn = (controller as unknown as { animate: () => void }).animate;
+        expect(() => animateFn()).not.toThrow();
+        expect(controller.getRenderErrorCount()).toBe(1);
+
+        // Next frame recovers and continues invoking renderer.render
+        expect(() => animateFn()).not.toThrow();
+        expect(() => controller.animateTick(0.016)).not.toThrow();
+        expect(renderSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
+        expect(controller.getRenderErrorCount()).toBe(1);
+
+        // Bounded warning logs (max 5 warnings across >= 7 render errors)
+        renderSpy.mockImplementation(() => {
+          throw new Error('Repeated WebGL error');
+        });
+        for (let i = 0; i < 6; i++) {
+          expect(() => controller.animateTick(0.016)).not.toThrow();
+        }
+        expect(controller.getRenderErrorCount()).toBe(7);
+        expect(warnSpy).toHaveBeenCalledTimes(5);
+      } finally {
+        renderSpy.mockRestore();
+        warnSpy.mockRestore();
+        controller.dispose();
+      }
+    });
+
+    it('REF-24: SceneController.isSceneDebugEnabled gates window.__sceneController and window.THREE in production while still loading companion GLB', () => {
+      expect(SceneController.isSceneDebugEnabled(false, 'production', {})).toBe(false);
+      expect(
+        SceneController.isSceneDebugEnabled(false, 'production', { __ENABLE_SCENE_DEBUG__: true })
+      ).toBe(true);
+      expect(SceneController.isSceneDebugEnabled(true, 'production', {})).toBe(true);
+      expect(SceneController.isSceneDebugEnabled(false, 'test', {})).toBe(true);
+
+      const env = import.meta.env as Record<string, unknown>;
+      const prevDev = env.DEV;
+      const prevMode = env.MODE;
+      const prevDebugFlag = window.__ENABLE_SCENE_DEBUG__;
+      delete window.__sceneController;
+      delete window.THREE;
+      delete window.__ENABLE_SCENE_DEBUG__;
+
+      const companionLoadSpy = vi
+        .spyOn(
+          SceneController.prototype as unknown as { loadStylizedCompanion: (url: string) => Promise<void> },
+          'loadStylizedCompanion'
+        )
+        .mockResolvedValue(undefined);
+
+      try {
+        env.DEV = false;
+        env.MODE = 'production';
+
+        const prodController = new SceneController(container);
+        expect(window.__sceneController).toBeUndefined();
+        expect(window.THREE).toBeUndefined();
+        expect(companionLoadSpy).toHaveBeenCalledTimes(1);
+        prodController.dispose();
+
+        window.__ENABLE_SCENE_DEBUG__ = true;
+        const optInController = new SceneController(container);
+        expect(window.__sceneController).toBe(optInController);
+        expect(window.THREE).toBe(THREE);
+        optInController.dispose();
+        expect(window.__sceneController).toBeUndefined();
+        expect(window.THREE).toBeUndefined();
+      } finally {
+        companionLoadSpy.mockRestore();
+        env.DEV = prevDev;
+        env.MODE = prevMode;
+        if (prevDebugFlag === undefined) {
+          delete window.__ENABLE_SCENE_DEBUG__;
+        } else {
+          window.__ENABLE_SCENE_DEBUG__ = prevDebugFlag;
+        }
+      }
     });
   });
 });

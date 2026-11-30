@@ -2,10 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { NavbarHUD } from '../components/NavbarHUD';
 import { SlideOverInspectionSheet } from '../components/SlideOverInspectionSheet';
+import { ModalInspectionDrawer } from '../components/ModalInspectionDrawer';
+import { resetBodyScrollLockForTests } from '../utils/bodyScrollLock';
 
 describe('NavbarHUD Component', () => {
   beforeEach(() => {
-    document.body.style.overflow = '';
+    resetBodyScrollLockForTests();
+  });
+
+  afterEach(() => {
+    resetBodyScrollLockForTests();
   });
 
   it('renders brand monogram and navigation items', () => {
@@ -53,6 +59,30 @@ describe('NavbarHUD Component', () => {
     const toggleBtn = screen.getByTitle('Reduce 3D Motion');
     fireEvent.click(toggleBtn);
     expect(handleToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps animate-pulse on Volume2 when isReducedMotion is false and suppresses it when true (REF-15)', () => {
+    const { container, rerender } = render(
+      <NavbarHUD
+        activeSection="hero"
+        isReducedMotion={false}
+        isAudioEnabled={true}
+        onToggleReducedMotion={vi.fn()}
+        onToggleAudio={vi.fn()}
+      />
+    );
+    expect(container.querySelector('.animate-pulse')).not.toBeNull();
+
+    rerender(
+      <NavbarHUD
+        activeSection="hero"
+        isReducedMotion={true}
+        isAudioEnabled={true}
+        onToggleReducedMotion={vi.fn()}
+        onToggleAudio={vi.fn()}
+      />
+    );
+    expect(container.querySelector('.animate-pulse')).toBeNull();
   });
 
   it('expands mobile menu with backdrop scrim, locks scroll, and renders mobile contact email', () => {
@@ -172,6 +202,7 @@ describe('NavbarHUD Component', () => {
     expect(motionBtn.getAttribute('aria-pressed')).toBe('true');
 
     expect(container.innerHTML).not.toContain('text-cyan-400');
+    expect(container.querySelector('.animate-pulse')).toBeNull();
 
     const menuBtn = screen.getByLabelText('Open Navigation Menu');
     menuBtn.focus();
@@ -180,7 +211,9 @@ describe('NavbarHUD Component', () => {
     const drawer = screen.getByRole('dialog', { name: 'Mobile Navigation' });
     expect(drawer.getAttribute('aria-modal')).toBe('true');
     expect(drawer.className).toContain('bg-[#12100e]/95');
+    expect(drawer.className).not.toContain('animate-fadeIn');
     expect(container.innerHTML).not.toContain('text-cyan-400');
+    expect(drawer.querySelector('.animate-pulse')).toBeNull();
 
     const focusableInDrawer = drawer.querySelectorAll<HTMLElement>('button, a');
     const firstEl = focusableInDrawer[0]!;
@@ -277,6 +310,42 @@ describe('NavbarHUD Component', () => {
       // Second Escape closes SlideOverInspectionSheet
       fireEvent.keyDown(window, { key: 'Escape' });
       expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    });
+
+    it('preserves active ModalInspectionDrawer body scroll lock across NavbarHUD mount and mobile-menu close (REF-24)', () => {
+      document.body.style.overflow = 'auto';
+
+      const { unmount: unmountModal } = render(
+        <ModalInspectionDrawer isOpen={true} onClose={vi.fn()} title="Locked Modal">
+          <p>Content</p>
+        </ModalInspectionDrawer>
+      );
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Mounting closed NavbarHUD must NOT clobber the modal's body scroll lock
+      const { unmount: unmountNav } = render(
+        <NavbarHUD
+          activeSection="hero"
+          isReducedMotion={false}
+          onToggleReducedMotion={vi.fn()}
+        />
+      );
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Opening and closing mobile menu must keep overflow 'hidden' while modal remains open
+      fireEvent.click(screen.getByLabelText('Open Navigation Menu'));
+      expect(document.body.style.overflow).toBe('hidden');
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Mobile Navigation' })).toBeNull();
+      expect(document.body.style.overflow).toBe('hidden');
+
+      unmountNav();
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Closing the last lock owner restores the original overflow ('auto')
+      unmountModal();
+      expect(document.body.style.overflow).toBe('auto');
     });
   });
 });

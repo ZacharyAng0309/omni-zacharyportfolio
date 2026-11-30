@@ -437,7 +437,7 @@ export class ParticleLattice {
     cameraPos?: THREE.Vector3,
     scrollVelocity: number = 0
   ): void {
-    const clampedDelta = Math.min(delta, 0.1);
+    const clampedDelta = Number.isFinite(delta) ? Math.min(Math.max(0, delta), 0.1) : 0;
     const dummy = this.dummyObj;
     if (!isReducedMotion) {
       this.skyTime += clampedDelta;
@@ -456,9 +456,10 @@ export class ParticleLattice {
       isReducedMotion
     );
 
-    if (isReducedMotion) {
-      this.warpSmoothed = 0;
-    }
+    const targetWarp = isReducedMotion ? 0 : THREE.MathUtils.clamp(scrollVelocity * 1.4, 0, 1);
+    this.warpSmoothed = isReducedMotion
+      ? 0
+      : THREE.MathUtils.damp(this.warpSmoothed, targetWarp, 12.0, clampedDelta);
 
     // 0b. Sequential Photon Ripple along SpatialLightBridge Slats during Active Transit
     if (!isReducedMotion && this.spatialLightBridge?.visible && this.bridgeSlatsMesh) {
@@ -482,40 +483,44 @@ export class ParticleLattice {
     }
 
     const { stIdx, w, camProgress } = getCanonicalStationProgress(scrollProgress);
-    const actIdx = Math.min(stIdx, 4);
-    const actAlpha = stIdx >= 5 ? 1.0 : w;
+    const actIdx = Math.min(stIdx, 5);
+    const nextActIdx = Math.min(actIdx + 1, 5);
+    const actAlpha = stIdx >= 5 ? 0.0 : w;
 
-    // 1. Update 1,200 Kinetic Wave Field
-    if (this.kineticWaveField && !isReducedMotion) {
-      this.waveTime += clampedDelta * 1.4;
-      const waveFreq = 2.4;
-      const waveSpeed = 1.8;
-
-      // In Act 1 hero (camProgress === 0 across dwell [0, 0.08]), wave field is fully active; fades smoothly across acts
-      const waveFade = THREE.MathUtils.clamp(1.0 - camProgress * 5.0, 0.05, 1.0);
+    // 1. Update 1,200 Kinetic Wave Field (culled completely once faded past Act 1)
+    if (this.kineticWaveField) {
+      // In Act 1 hero (camProgress === 0 across dwell [0, 0.08]), wave field is fully active; fades cleanly to 0 across Acts 2-6
+      const waveFade = THREE.MathUtils.clamp(1.0 - camProgress * 5.0, 0.0, 1.0);
+      this.kineticWaveField.visible = waveFade > 0.01;
       (this.kineticWaveField.material as THREE.MeshBasicMaterial).opacity = 0.24 * waveFade;
 
-      for (let i = 0; i < 1200; i++) {
-        const bx = this.waveBasePositions[i * 3 + 0]!;
-        const by = this.waveBasePositions[i * 3 + 1]!;
-        const bz = this.waveBasePositions[i * 3 + 2]!;
-        const r = this.waveRadii[i]!;
-        const phase = this.wavePhases[i]!;
+      if (this.kineticWaveField.visible && !isReducedMotion) {
+        this.waveTime += clampedDelta * 1.4;
+        const waveFreq = 2.4;
+        const waveSpeed = 1.8;
 
-        const ripple = Math.sin(r * waveFreq - this.waveTime * waveSpeed + phase) * 0.09 * waveFade;
-        dummy.position.set(bx, by + ripple, bz);
+        for (let i = 0; i < 1200; i++) {
+          const bx = this.waveBasePositions[i * 3 + 0]!;
+          const by = this.waveBasePositions[i * 3 + 1]!;
+          const bz = this.waveBasePositions[i * 3 + 2]!;
+          const r = this.waveRadii[i]!;
+          const phase = this.wavePhases[i]!;
 
-        const scale = (0.55 + Math.sin(this.waveTime + phase) * 0.25) * waveFade;
-        dummy.scale.set(scale, scale, scale);
-        dummy.updateMatrix();
-        this.kineticWaveField.setMatrixAt(i, dummy.matrix);
+          const ripple = Math.sin(r * waveFreq - this.waveTime * waveSpeed + phase) * 0.09 * waveFade;
+          dummy.position.set(bx, by + ripple, bz);
+
+          const scale = (0.55 + Math.sin(this.waveTime + phase) * 0.25) * waveFade;
+          dummy.scale.set(scale, scale, scale);
+          dummy.updateMatrix();
+          this.kineticWaveField.setMatrixAt(i, dummy.matrix);
+        }
+        this.kineticWaveField.instanceMatrix.needsUpdate = true;
       }
-      this.kineticWaveField.instanceMatrix.needsUpdate = true;
     }
 
     // 2a. Act-Adaptive Color & Warp Opacity Modulation on PersistentParticleLattice
     this.latticeColorA.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx]!);
-    this.latticeColorB.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx + 1]!);
+    this.latticeColorB.setHex(ParticleLattice.LATTICE_ACT_COLORS[nextActIdx]!);
     this.latticeColorA.lerp(this.latticeColorB, actAlpha);
 
     if (this.persistentLatticeMat) {
@@ -560,27 +565,13 @@ export class ParticleLattice {
       this.latticeTime += clampedDelta * 0.75;
       const t = this.latticeTime;
 
-      const targetWarp = THREE.MathUtils.clamp(scrollVelocity * 1.4, 0, 1);
-      this.warpSmoothed = THREE.MathUtils.damp(this.warpSmoothed, targetWarp, 12.0, clampedDelta);
-
-      if (this.persistentLatticeMat) {
-        this.latticeColorA.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx]!);
-        this.latticeColorB.setHex(ParticleLattice.LATTICE_ACT_COLORS[actIdx + 1]!);
-        this.latticeColorA.lerp(this.latticeColorB, actAlpha);
-        if (this.warpSmoothed > 0.001) {
-          this.latticeColorA.lerp(this.latticeWarpWhite, this.warpSmoothed * 0.28);
-        }
-        this.persistentLatticeMat.color.copy(this.latticeColorA);
-        this.persistentLatticeMat.opacity = 0.24 + this.warpSmoothed * 0.14;
-      }
-
       // Smooth persistent lattice rotation and breathing
       this.persistentLattice.rotation.y = t * 0.03;
       this.persistentLattice.rotation.z = Math.sin(t * 0.02) * 0.05;
 
       // 6-Act Dynamic Attractor Center Interpolation (canonical station progression)
       const c1 = ParticleLattice.ATTRACTOR_CENTERS[actIdx]!;
-      const c2 = ParticleLattice.ATTRACTOR_CENTERS[actIdx + 1]!;
+      const c2 = ParticleLattice.ATTRACTOR_CENTERS[nextActIdx]!;
       const currentAttractorX = THREE.MathUtils.lerp(c1.x, c2.x, actAlpha);
       const currentAttractorY = THREE.MathUtils.lerp(c1.y, c2.y, actAlpha);
       const currentAttractorZ = THREE.MathUtils.lerp(c1.z, c2.z, actAlpha);
@@ -634,6 +625,8 @@ export class ParticleLattice {
     const dummy = this.dummyObj;
 
     if (this.kineticWaveField) {
+      this.kineticWaveField.visible = true;
+      (this.kineticWaveField.material as THREE.MeshBasicMaterial).opacity = 0.24;
       for (let i = 0; i < 1200; i++) {
         dummy.position.set(
           this.waveBasePositions[i * 3 + 0]!,

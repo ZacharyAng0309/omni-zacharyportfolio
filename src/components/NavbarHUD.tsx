@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Mail, EyeOff, Eye, Menu, X, Volume2, VolumeX } from 'lucide-react';
 import { scrollToSectionCinematic } from '../utils/cinematicScroll';
+import { acquireBodyScrollLock } from '../utils/bodyScrollLock';
 import { WHISPER_ACTS } from '../data/whisperActs';
 
 const FOCUSABLE_SELECTOR = [
@@ -61,7 +62,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
     if (isMobileMenuOpen) {
       wasMobileMenuOpenRef.current = true;
       previousFocusRef.current = document.activeElement as HTMLElement | null;
-      document.body.style.overflow = 'hidden';
+      const releaseScrollLock = acquireBodyScrollLock();
 
       const focusFirstInDialog = () => {
         const dialog = mobileDialogRef.current;
@@ -78,9 +79,15 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
       }, 30);
 
       const handleKeyDown = (e: KeyboardEvent) => {
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        const topDialog = dialogs[dialogs.length - 1];
+
         if (e.key === 'Escape') {
+          if (e.defaultPrevented) return;
+          if (topDialog && topDialog !== mobileDialogRef.current) return;
           e.preventDefault();
           e.stopPropagation();
+          e.stopImmediatePropagation();
           setIsMobileMenuOpen(false);
           return;
         }
@@ -88,6 +95,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
         if (e.key === 'Tab') {
           const dialog = mobileDialogRef.current;
           if (!dialog) return;
+          if (topDialog && topDialog !== dialog) return;
           const focusable = dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
           if (focusable.length === 0) {
             e.preventDefault();
@@ -140,14 +148,13 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
       mql?.addEventListener?.('change', handleMediaChange);
       return () => {
         clearTimeout(timer);
-        document.body.style.overflow = '';
+        releaseScrollLock();
         window.removeEventListener('keydown', handleKeyDown, true);
         window.removeEventListener('resize', handleResize);
         mql?.removeEventListener?.('change', handleMediaChange);
       };
     }
 
-    document.body.style.overflow = '';
     if (wasMobileMenuOpenRef.current) {
       wasMobileMenuOpenRef.current = false;
       const prev = previousFocusRef.current;
@@ -184,7 +191,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
         <nav
           role="navigation"
           aria-label="Executive Portfolio Navigation"
-          className="pointer-events-auto max-w-5xl mx-auto flex items-center justify-between gap-2 px-4 py-1 sm:px-5 sm:py-1 rounded-full bg-[#0a0908]/82 backdrop-blur-2xl border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_36px_rgba(0,0,0,0.7)] transition-all duration-300 relative"
+          className={`pointer-events-auto max-w-5xl mx-auto flex items-center justify-between gap-2 px-4 py-1 sm:px-5 sm:py-1 rounded-full bg-[#0a0908]/82 backdrop-blur-2xl border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_36px_rgba(0,0,0,0.7)] ${isReducedMotion ? 'transition-none' : 'transition-all duration-300'} relative`}
         >
           {/* Brand / Monogram */}
           <button
@@ -222,7 +229,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute bottom-0 inset-x-0.5 h-[2px] rounded-full transition-colors duration-300"
+                      className={`absolute bottom-0 inset-x-0.5 h-[2px] rounded-full ${isReducedMotion ? 'transition-none' : 'transition-colors duration-300'}`}
                       style={{
                         backgroundColor: actAccent,
                         boxShadow: `0 0 8px ${actAccent}`,
@@ -246,7 +253,10 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
                 className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
               >
                 {isAudioEnabled ? (
-                  <Volume2 className="w-4 h-4 animate-pulse" style={{ color: activeActAccent }} />
+                  <Volume2
+                    className={`w-4 h-4 ${isReducedMotion ? '' : 'animate-pulse'}`}
+                    style={{ color: activeActAccent }}
+                  />
                 ) : (
                   <VolumeX className="w-4 h-4 text-neutral-400" />
                 )}
@@ -290,7 +300,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
         {isMobileMenuOpen && (
           <div
             ref={mobileDialogRef}
-            className="pointer-events-auto lg:hidden max-w-5xl mx-auto mt-2 p-3.5 rounded-3xl bg-[#12100e]/95 backdrop-blur-2xl shadow-2xl animate-fadeIn border border-white/15 relative z-50 ring-1 ring-white/10"
+            className={`pointer-events-auto lg:hidden max-w-5xl mx-auto mt-2 p-3.5 rounded-3xl bg-[#12100e]/95 backdrop-blur-2xl shadow-2xl ${isReducedMotion ? '' : 'animate-fadeIn'} border border-white/15 relative z-50 ring-1 ring-white/10`}
             role="dialog"
             aria-modal="true"
             aria-label="Mobile Navigation"
@@ -342,7 +352,10 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
                   >
                     {isAudioEnabled ? (
                       <>
-                        <Volume2 className="w-4 h-4 animate-pulse" style={{ color: activeActAccent }} />
+                        <Volume2
+                          className={`w-4 h-4 ${isReducedMotion ? '' : 'animate-pulse'}`}
+                          style={{ color: activeActAccent }}
+                        />
                         <span>Sound: On</span>
                       </>
                     ) : (

@@ -11,6 +11,7 @@ export interface CameraFocusTarget {
   subTargetId: string;
   camPos: THREE.Vector3;
   lookAt: THREE.Vector3;
+  anchorX?: number;
   fov?: number;
 }
 
@@ -272,8 +273,21 @@ export class CameraRig {
       this.targetCamPos.lerp(this.focusTarget.camPos, this.focusBlendWeight);
       this.targetLookAtPos.lerp(this.focusTarget.lookAt, this.focusBlendWeight);
       if (isPortrait) {
+        const centerX =
+          this.focusTarget.anchorX ??
+          this.lookAtCurve.points[Math.min(5, Math.max(0, this.focusTarget.actIndex))]?.x ??
+          this.targetLookAtPos.x;
+        const centeredLookX = THREE.MathUtils.lerp(
+          this.focusTarget.lookAt.x,
+          centerX,
+          portraitFactor * 0.85
+        );
         this.targetCamPos.z += portraitFactor * 1.15 * this.focusBlendWeight;
-        this.targetLookAtPos.x -= portraitFactor * 0.28 * this.focusBlendWeight;
+        this.targetLookAtPos.x = THREE.MathUtils.lerp(
+          this.targetLookAtPos.x,
+          centeredLookX,
+          this.focusBlendWeight
+        );
       }
     }
 

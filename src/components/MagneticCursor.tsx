@@ -14,7 +14,7 @@ export const MagneticCursor: React.FC<MagneticCursorProps> = ({
   const [cursorText, setCursorText] = useState<string>('');
   const [isHovering, setIsHovering] = useState<boolean>(false);
   const [isVisible, setIsVisible] = useState<boolean>(false);
-  const [isSupported] = useState<boolean>(() =>
+  const [isSupported, setIsSupported] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(hover: hover) and (pointer: fine)').matches
@@ -37,13 +37,24 @@ export const MagneticCursor: React.FC<MagneticCursorProps> = ({
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const handleChange = (e: MediaQueryListEvent) => {
-      setOsReducedMotion(e.matches);
+    const pointerMql = window.matchMedia('(hover: hover) and (pointer: fine)');
+    const motionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    const syncPointerSupport = (e?: MediaQueryListEvent) => {
+      setIsSupported(typeof e?.matches === 'boolean' ? e.matches : pointerMql.matches);
     };
-    mql.addEventListener?.('change', handleChange);
+    const syncReducedMotion = (e?: MediaQueryListEvent) => {
+      setOsReducedMotion(typeof e?.matches === 'boolean' ? e.matches : motionMql.matches);
+    };
+
+    syncPointerSupport();
+    syncReducedMotion();
+
+    pointerMql.addEventListener?.('change', syncPointerSupport);
+    motionMql.addEventListener?.('change', syncReducedMotion);
     return () => {
-      mql.removeEventListener?.('change', handleChange);
+      pointerMql.removeEventListener?.('change', syncPointerSupport);
+      motionMql.removeEventListener?.('change', syncReducedMotion);
     };
   }, []);
 

@@ -89,6 +89,10 @@ describe('App Stability & Rapid Interactions Stress Test', () => {
       });
     }
 
+    // Verify All Credentials filter restored all categories on single click (REF-04)
+    expect(screen.getByText('Hilti IT Competition 2024 Global Grand Champion')).toBeDefined();
+    expect(screen.getByText('Google Project Management Professional Certificate')).toBeDefined();
+
     // 7. Rapidly toggle press citation accordions 10 times
     const accordionTriggers = screen.getAllByRole('button', { name: /the star|the star online|hilti/i });
     if (accordionTriggers.length > 0) {

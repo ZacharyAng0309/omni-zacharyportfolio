@@ -20,6 +20,7 @@ export interface WhisperStageHUDProps {
   scrollProgress?: number;
   activeSubTargetId: string | null;
   isSheetOpen: boolean;
+  isReducedMotion?: boolean;
   companionActionState?: CompanionActionState;
   onSelectSubTarget: (actIndex: number, subTargetId: string) => void;
   onToggleSheet: (actIndex: number) => void;
@@ -31,6 +32,7 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
   scrollProgress = 0,
   activeSubTargetId,
   isSheetOpen,
+  isReducedMotion = false,
   companionActionState = 'idle',
   onSelectSubTarget,
   onToggleSheet,
@@ -74,6 +76,9 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
   }, []);
 
   const isHiddenOnCompact = isSheetOpen && isCompactViewport;
+  const interactivePointerClass = isSheetOpen
+    ? 'max-lg:pointer-events-none lg:pointer-events-auto'
+    : 'pointer-events-auto';
 
   return (
     <aside
@@ -82,9 +87,9 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
       inert={isHiddenOnCompact}
       data-testid="whisper-stage-hud"
       data-peek-hide
-      className={`fixed bottom-[76px] left-3.5 right-3.5 sm:right-auto sm:bottom-8 sm:left-10 z-30 max-w-none sm:max-w-lg ${
+      className={`fixed bottom-[calc(76px+env(safe-area-inset-bottom))] left-3.5 right-3.5 sm:right-auto sm:bottom-[92px] lg:bottom-8 sm:left-10 z-30 max-w-none sm:max-w-lg ${
         isSheetOpen ? 'lg:max-w-md xl:max-w-lg' : ''
-      } pointer-events-none select-none transition-opacity duration-300 ${
+      } pointer-events-none select-none ${isReducedMotion ? 'transition-none' : 'transition-opacity duration-300'} ${
         isSheetOpen
           ? 'max-lg:opacity-0 max-lg:pointer-events-none max-lg:invisible'
           : isInCorridor
@@ -102,18 +107,18 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
         }}
       />
       <div
-        className={`${
-          isSheetOpen ? 'max-lg:pointer-events-none lg:pointer-events-auto' : 'pointer-events-auto'
-        } pl-3.5 sm:pl-5 border-l transition-colors duration-500 flex flex-col gap-1 sm:gap-2.5 drop-shadow-[0_2px_16px_rgba(0,0,0,0.95)] [text-shadow:0_1px_8px_rgba(0,0,0,0.95)]`}
+        className={`pointer-events-none pl-3.5 sm:pl-5 border-l ${isReducedMotion ? 'transition-none' : 'transition-colors duration-500'} flex flex-col gap-1 sm:gap-2.5 drop-shadow-[0_2px_16px_rgba(0,0,0,0.95)] [text-shadow:0_1px_8px_rgba(0,0,0,0.95)]`}
         style={{ borderColor: `${currentAct.accentColor}66` }}
       >
         {/* Staggered Editorial Reveal Keyed by Active Act (Peach Worlds Cubic-Bezier Choreography) */}
         <div key={currentAct.sectionId} className="flex flex-col">
           {/* Top Row: High-Contrast Frosted Eyebrow Capsule + Companion State + Active Camera Focus Reset */}
-          <div className="cinema-reveal flex flex-wrap items-center gap-1.5 sm:gap-2.5">
-            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-[#07080c]/84 backdrop-blur-md border border-white/14 shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
+          <div
+            className={`${isReducedMotion ? '' : 'cinema-reveal '}flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-2.5 overflow-x-auto sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-sm:py-1.5 max-sm:-my-1.5`}
+          >
+            <div className="shrink-0 inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-[#07080c]/84 backdrop-blur-md border border-white/14 shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
               <span
-                className="text-[11px] font-mono uppercase tracking-[0.2em] font-semibold transition-colors duration-500"
+                className={`text-[11px] font-mono uppercase tracking-[0.2em] font-semibold ${isReducedMotion ? 'transition-none' : 'transition-colors duration-500'}`}
                 style={{ color: currentAct.accentColor }}
               >
                 {currentAct.actBadge}
@@ -130,7 +135,7 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
             >
               <span
                 aria-hidden="true"
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${companionActionState !== 'idle' ? 'animate-pulse' : ''}`}
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${!isReducedMotion && companionActionState !== 'idle' ? 'animate-pulse' : ''}`}
                 style={{ backgroundColor: currentAct.accentColor }}
               />
               <span className="hidden sm:inline text-[#D6D0C4]/85">Guide ·</span>
@@ -138,7 +143,7 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
             </span>
             <span
               aria-hidden={!isInCorridor}
-              className={`rounded-full bg-[#07080c]/84 text-[9px] font-mono uppercase tracking-widest text-[#F4F0EA]/90 overflow-hidden whitespace-nowrap transition-all duration-300 ${
+              className={`rounded-full bg-[#07080c]/84 text-[9px] font-mono uppercase tracking-widest text-[#F4F0EA]/90 overflow-hidden whitespace-nowrap ${isReducedMotion ? 'transition-none' : 'transition-all duration-300'} ${
                 isInCorridor
                   ? 'max-w-[120px] opacity-100 px-2 py-0.5 border border-white/15'
                   : 'max-w-0 max-h-0 opacity-0 px-0 py-0 border-0 pointer-events-none'
@@ -152,7 +157,7 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
                 type="button"
                 data-testid="whisper-reset-camera-btn"
                 onClick={onClearFocus}
-                className="relative inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono text-[#F4F0EA] bg-white/10 hover:bg-white/20 border border-white/15 cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-y-2 before:-inset-x-1"
+                className={`${interactivePointerClass} relative shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono text-[#F4F0EA] bg-white/10 hover:bg-white/20 border border-white/15 cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-y-2 before:-inset-x-1`}
               >
                 <Eye className="w-3 h-3" />
                 <span>Reset View</span>
@@ -162,15 +167,19 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
 
           {/* Unboxed Monumental Editorial Title & Concise Hook */}
           <div className="mt-0.5 sm:mt-2 flex flex-col gap-0.5 sm:gap-1">
-            <h2 className="cinema-reveal-delay-1 text-[16px] sm:text-[26px] font-medium tracking-[-0.025em] text-[#F4F0EA] font-display leading-[1.12] text-balance">
+            <h2
+              className={`${isReducedMotion ? '' : 'cinema-reveal-delay-1 '}text-[16px] sm:text-[26px] font-medium tracking-[-0.025em] text-[#F4F0EA] font-display leading-[1.12] text-balance`}
+            >
               {currentAct.title}
             </h2>
-            <p className="cinema-reveal-delay-2 text-[11px] sm:text-xs text-[#E6E0D6]/90 leading-snug sm:leading-relaxed max-w-md line-clamp-2 sm:line-clamp-none">
+            <p
+              className={`${isReducedMotion ? '' : 'cinema-reveal-delay-2 '}text-[11px] sm:text-xs text-[#E6E0D6]/90 leading-snug sm:leading-relaxed max-w-md line-clamp-2 sm:line-clamp-none`}
+            >
               {currentAct.hook}
             </p>
             <p
               data-testid="companion-whisper-caption"
-              className="cinema-reveal-delay-2 flex items-start gap-2 text-[10px] sm:text-[11px] leading-snug text-[#F4F0EA]/80 italic max-w-md"
+              className={`${isReducedMotion ? '' : 'cinema-reveal-delay-2 '}flex items-start gap-2 text-[10px] sm:text-[11px] leading-snug text-[#F4F0EA]/80 italic max-w-md`}
             >
               <span
                 className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0"
@@ -189,14 +198,14 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
           <div
             aria-hidden={!isInCorridor}
             data-testid="whisper-corridor-status"
-            className={`flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-[#F4F0EA]/85 overflow-hidden transition-all duration-300 ease-out ${
+            className={`flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-[#F4F0EA]/85 overflow-hidden ${isReducedMotion ? 'transition-none' : 'transition-all duration-300 ease-out'} ${
               isInCorridor
                 ? 'mt-1.5 sm:mt-2 max-h-8 opacity-100'
                 : 'max-h-0 opacity-0 pointer-events-none'
             }`}
           >
             <span
-              className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0"
+              className={`w-1.5 h-1.5 rounded-full ${isReducedMotion ? '' : 'animate-pulse '}shrink-0`}
               style={{ backgroundColor: corridorDestAct.accentColor }}
               aria-hidden="true"
             />
@@ -208,7 +217,7 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
         <div
           role="group"
           aria-label="3D Scene Sub-Target Switcher"
-          className={`flex flex-wrap items-center gap-x-1.5 gap-y-3 sm:gap-1.5 sm:pt-1 max-w-full transition-opacity duration-300 ${
+          className={`flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:pt-1 max-w-full overflow-x-auto sm:overflow-visible snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-sm:py-1.5 max-sm:-my-1.5 ${isReducedMotion ? 'transition-none' : 'transition-opacity duration-300'} ${
             isInCorridor ? 'opacity-90' : 'opacity-100'
           }`}
         >
@@ -231,7 +240,7 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
                       }
                     : undefined
                 }
-                className={`relative group shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] backdrop-blur-md transition-all cursor-pointer border before:content-[''] before:absolute before:-inset-y-1.5 sm:before:-inset-y-2 before:-inset-x-0.5 ${
+                className={`${interactivePointerClass} relative group shrink-0 snap-start sm:snap-none inline-flex items-center gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] backdrop-blur-md transition-all cursor-pointer border before:content-[''] before:absolute before:-inset-y-1.5 sm:before:-inset-y-2 before:-inset-x-0.5 ${
                   isSelected
                     ? 'text-[#F4F0EA] font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_14px_rgba(0,0,0,0.65)]'
                     : 'bg-[#08090d]/84 text-[#F4F0EA]/95 hover:text-white hover:bg-[#12141c]/92 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_4px_12px_rgba(0,0,0,0.5)]'
@@ -257,7 +266,7 @@ export const WhisperStageHUD: React.FC<WhisperStageHUDProps> = ({
             data-cursor="DOSSIER"
             onClick={() => onToggleSheet(currentAct.actIndex)}
             style={{ borderColor: `${currentAct.accentColor}88` }}
-            className="inline-flex items-center gap-2 min-h-[36px] sm:min-h-[38px] px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-[0.14em] text-[#F4F0EA] bg-[#08090d]/86 backdrop-blur-md hover:bg-[#141620]/94 border transition-all cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_6px_16px_rgba(0,0,0,0.6)]"
+            className={`${interactivePointerClass} inline-flex items-center gap-2 min-h-[36px] sm:min-h-[38px] px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-[0.14em] text-[#F4F0EA] bg-[#08090d]/86 backdrop-blur-md hover:bg-[#141620]/94 border transition-all cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_6px_16px_rgba(0,0,0,0.6)]`}
           >
             <span>
               {isSheetOpen ? 'Close Chapter Dossier' : 'Inspect Chapter Dossier'}

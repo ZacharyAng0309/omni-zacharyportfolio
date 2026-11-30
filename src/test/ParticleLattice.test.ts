@@ -60,4 +60,61 @@ describe('ParticleLattice canonical progression, palette modulation & foreground
     expect(scene.getObjectByName('AmbientActMotes')).toBeUndefined();
     expect(scene.getObjectByName('PersistentParticleLattice')).toBeUndefined();
   });
+
+  it('animates Act 6 lattice slice [25000..29999] with warpStretchZ > 1 and culls KineticWaveField outside Act 1 (REF-11)', () => {
+    const scene = new THREE.Scene();
+    const lattice = new ParticleLattice({ scene });
+
+    const waveField = lattice.getKineticWaveField();
+    const persistent = lattice.getPersistentLattice();
+    const waveMat = waveField.material as THREE.MeshBasicMaterial;
+    const persistentMat = persistent.material as THREE.MeshBasicMaterial;
+
+    // 1. At sp = 1.0 with scrollVelocity = 1.0 and normal motion, Act 6 color + Act 6 slice [25000..29999] warp along Z
+    lattice.update(0.016, 1.0, false, new THREE.Vector3(-0.22, -0.1, -89.2), 1.0);
+    expect(persistentMat.color.getHex()).not.toBe(0xe5d3b3);
+    const mat4 = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    let maxAct6ScaleZ = 0;
+    for (let i = 25000; i < 25900; i++) {
+      persistent.getMatrixAt(i, mat4);
+      mat4.decompose(pos, quat, scale);
+      if (scale.z > maxAct6ScaleZ) maxAct6ScaleZ = scale.z;
+    }
+    expect(maxAct6ScaleZ).toBeGreaterThan(1.05);
+
+    // At rest (scrollVelocity = 0) at sp = 1.0, Act 6 color settles strictly to 0x5eead4
+    for (let i = 0; i < 60; i++) {
+      lattice.update(0.05, 1.0, false, new THREE.Vector3(-0.22, -0.1, -89.2), 0);
+    }
+    expect(persistentMat.color.getHex()).toBe(0x5eead4);
+
+    // 2. KineticWaveField is culled (visible === false) at sp >= 0.25 under both normal and reduced motion
+    lattice.update(0.016, 0.25, false, new THREE.Vector3(0, 0, -20), 0);
+    expect(waveField.visible).toBe(false);
+    expect(waveMat.opacity).toBe(0);
+
+    lattice.resetToRest();
+    expect(waveField.visible).toBe(true);
+    expect(waveMat.opacity).toBeCloseTo(0.24, 4);
+
+    lattice.update(0.016, 0.25, true, new THREE.Vector3(0, 0, -20), 0);
+    expect(waveField.visible).toBe(false);
+    expect(waveMat.opacity).toBe(0);
+
+    // 3. Non-finite or negative delta must never poison warpSmoothed, waveField, or lattice matrices
+    lattice.update(Number.NaN, 0.5, false, undefined, 0.5);
+    lattice.update(Number.POSITIVE_INFINITY, 0.5, false, undefined, 0.5);
+    lattice.update(-0.5, 0.5, false, undefined, 0.5);
+    lattice.update(0.016, 0.5, false, undefined, 0.5);
+    expect(Number.isFinite(lattice.getWarpFactor())).toBe(true);
+    persistent.getMatrixAt(10000, mat4);
+    expect(mat4.elements.every(Number.isFinite)).toBe(true);
+    lattice.getAmbientMotes().getMatrixAt(0, mat4);
+    expect(mat4.elements.every(Number.isFinite)).toBe(true);
+
+    lattice.dispose();
+  });
 });

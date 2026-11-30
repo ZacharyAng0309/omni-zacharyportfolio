@@ -4,6 +4,7 @@ import {
   createGltfLoader,
   resolveAssetUrl,
 } from '../core/gltfLoader';
+import { disposeVRAM } from '../core/Engine';
 import { assetUrl } from '../../utils/assetUrl';
 import type { InteractiveAct } from './ActBase';
 
@@ -25,7 +26,9 @@ export class Act3Crucible implements InteractiveAct {
   private orbitBadgesGroup: THREE.Group;
   private badges: THREE.Mesh[] = [];
   private badgeAngles: Float32Array = new Float32Array(5);
-  private badgeSurgeUntil: number = 0;
+  private badgeSurgeRemaining: number = 0;
+  private animTime: number = 0;
+  private isDisposed: boolean = false;
   private surgeWaveGroup: THREE.Group | null = null;
   private surgeColumnMat: THREE.MeshBasicMaterial | null = null;
   private surgeRingMats: THREE.MeshBasicMaterial[] = [];
@@ -423,20 +426,25 @@ export class Act3Crucible implements InteractiveAct {
   }
 
   public ensureLoaded(): void {
-    if (this.hasRequestedLoad || typeof window === 'undefined') return;
+    if (this.isDisposed || this.hasRequestedLoad || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     this.loadCrucibleGLB(assetUrl('models/props/act3_crucible.glb')).catch(() => {});
   }
 
   public async loadCrucibleGLB(url: string = assetUrl('models/props/act3_crucible.glb')): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (this.isDisposed || typeof window === 'undefined') return;
     this.hasRequestedLoad = true;
     try {
       const resolvedUrl = resolveAssetUrl(url);
       const loader = await createGltfLoader();
+      if (this.isDisposed) return;
       loader.load(
         resolvedUrl,
         (gltf) => {
+          if (this.isDisposed) {
+            disposeVRAM(gltf.scene);
+            return;
+          }
           const root = gltf.scene;
           root.name = 'Act3CrucibleGLB';
           root.position.set(0, -1.45, 0);
@@ -524,7 +532,8 @@ export class Act3Crucible implements InteractiveAct {
 
   public getCrucibleGroup(): THREE.Group { return this.crucibleGroup; }
   public getOrbitBadgesGroup(): THREE.Group { return this.orbitBadgesGroup; }
-  public getBadgeSurgeUntil(): number { return this.badgeSurgeUntil; }
+  public getBadgeSurgeUntil(): number { return this.badgeSurgeRemaining; }
+  public isBadgeSurging(): boolean { return this.badgeSurgeRemaining > 0; }
   public getSelectedCategoryId(): string { return this.selectedCategoryId; }
 
   public setHoveredProp(subTargetId: string | null): void {
@@ -553,7 +562,8 @@ export class Act3Crucible implements InteractiveAct {
   }
 
   public triggerBadgeSurge(durationSec: number = 3.0): void {
-    this.badgeSurgeUntil = Date.now() + durationSec * 1000;
+    this.badgeSurgeRemaining =
+      Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
     const orbitRadius = 0.72;
     this.orbitBadgesGroup.position.y = 0.44;
     (this.projectorBeamMesh.material as THREE.MeshBasicMaterial).opacity = 0.22;
@@ -595,8 +605,10 @@ export class Act3Crucible implements InteractiveAct {
   }
 
   public update(delta: number, isReducedMotion: boolean = false): void {
-    const clampedDelta = Math.min(delta, 0.1);
-    const isSurging = Date.now() < this.badgeSurgeUntil;
+    const safeDelta = Number.isFinite(delta) ? Math.max(0, delta) : 0;
+    this.badgeSurgeRemaining = Math.max(0, this.badgeSurgeRemaining - safeDelta);
+    const clampedDelta = Math.min(safeDelta, 0.1);
+    const isSurging = this.badgeSurgeRemaining > 0;
     const speedMult = isSurging ? 3.5 : 1.0;
     const orbitRadius = 0.72; // DEF-01: Exactly 0.72m safe clearance
     const isHoverCloud = this.hoveredPropId === 'cloud-ai';
@@ -641,6 +653,7 @@ export class Act3Crucible implements InteractiveAct {
     }
 
     if (!isReducedMotion) {
+      this.animTime += clampedDelta;
       const targetScale = isSurging ? 0.84 : 0.62;
       const targetEmissive = isSurging ? 1.45 : 0.42;
       const targetGroupY = isSurging ? 0.44 : 0.24;
@@ -654,7 +667,7 @@ export class Act3Crucible implements InteractiveAct {
       this.lecternHoloGroup.scale.setScalar(nextLecternScale);
 
       this.tensorCoreGroup.rotation.y += clampedDelta * 0.65 * speedMult;
-      this.tensorCoreGroup.position.y = 0.52 + Math.sin(Date.now() * 0.002) * 0.025;
+      this.tensorCoreGroup.position.y = 0.52 + Math.sin(this.animTime * 2.0) * 0.025;
       this.tensorCage.rotation.x += clampedDelta * 0.45 * speedMult;
       this.tensorRings.forEach((tr, tIdx) => {
         tr.rotation.z += clampedDelta * (tIdx === 0 ? 1.15 : -1.35) * speedMult;
@@ -684,7 +697,7 @@ export class Act3Crucible implements InteractiveAct {
           clampedDelta
         );
       });
-      this.lecternHoloGroup.position.y = -0.20 + Math.sin(Date.now() * 0.0022) * 0.014;
+      this.lecternHoloGroup.position.y = -0.20 + Math.sin(this.animTime * 2.2) * 0.014;
 
       if (this.surgeColumnMat) {
         this.surgeColumnMat.opacity = THREE.MathUtils.damp(
@@ -699,10 +712,10 @@ export class Act3Crucible implements InteractiveAct {
         mat.opacity = THREE.MathUtils.damp(mat.opacity, targetSROpacity, 6.0, clampedDelta);
       });
       this.surgeRingMeshes.forEach((mesh, idx) => {
-        const phase = (Date.now() * 0.0022 + idx * 0.5) % 1;
+        const phase = (this.animTime * 2.2 + idx * 0.5) % 1;
         const targetRingScale = isSurging
           ? 1.0 + phase * 0.42
-          : 0.94 + Math.sin(Date.now() * 0.0015 + idx) * 0.04;
+          : 0.94 + Math.sin(this.animTime * 1.5 + idx) * 0.04;
         const nextRScale = THREE.MathUtils.damp(mesh.scale.x, targetRingScale, 6.0, clampedDelta);
         mesh.scale.setScalar(nextRScale);
         const targetRingY = isSurging ? 0.12 + phase * 0.78 : 0.12 + idx * 0.24;
@@ -768,6 +781,7 @@ export class Act3Crucible implements InteractiveAct {
   }
 
   public dispose(): void {
+    this.isDisposed = true;
     this.studioEnvMap = null;
     for (const geo of this.disposableGeos) {
       geo.dispose();

@@ -4,6 +4,7 @@ import App from '../App';
 
 import { useEffect as mockUseEffect } from 'react';
 import type { PortfolioEngine as MockPortfolioEngine } from '../graphics/SceneController';
+import { CREDENTIALS } from '../data/credentials';
 
 let capturedOnSelectCaseStudyNode: ((slug: string) => void) | undefined;
 let capturedOnSelectSummitBeacon: (() => void) | undefined;
@@ -185,9 +186,27 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
     expect(dispatchedActions).toContain('handshake_wave');
     expect(within(sheet).getByText('Dispatch Prepared')).toBeDefined();
 
+    // REF-22: Dispatch Prepared banner persists past 5000ms until user clicks "Compose Another"
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(within(sheet).getByText('Dispatch Prepared')).toBeDefined();
+
+    act(() => {
+      fireEvent.click(within(sheet).getByRole('button', { name: /compose another/i }));
+    });
+    expect(within(sheet).queryByText('Dispatch Prepared')).toBeNull();
+    expect((within(sheet).getByPlaceholderText('Your Name / Organization') as HTMLInputElement).value).toBe('');
+    expect((within(sheet).getByPlaceholderText('Corporate Email') as HTMLInputElement).value).toBe('');
+    expect((within(sheet).getByPlaceholderText('Project scope or collaboration topic...') as HTMLTextAreaElement).value).toBe('');
+
+    // Re-trigger Copy email timer right before unmount to verify active timeout cleanup
+    act(() => {
+      fireEvent.click(within(sheet).getByRole('button', { name: /copy/i }));
+    });
     const callsBeforeUnmount = clearTimeoutSpy.mock.calls.length;
     unmount();
-    expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThanOrEqual(callsBeforeUnmount + 2);
+    expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThanOrEqual(callsBeforeUnmount + 1);
 
     window.removeEventListener('portfolio:scene_action', listener);
     clearTimeoutSpy.mockRestore();
@@ -296,7 +315,8 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
       const timelineHud = screen.getByTestId('cinema-timeline-hud');
       expect(timelineHud.className).toContain('top-[66px]');
       expect(sheet.className).toContain('overflow-clip');
-      expect(sheet.className).toContain('top-[110px]');
+      expect(sheet.className).toContain('top-[122px]');
+      expect(sheet.className).toContain('bottom-[calc(74px+env(safe-area-inset-bottom))]');
       expect(sheet.className).toContain('sm:top-[132px]');
       expect(sheet.className).toContain('sm:bottom-[92px]');
       expect(sheet.hasAttribute('data-peek-sheet')).toBe(true);
@@ -607,6 +627,14 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
         });
         const activeTab03 = screen.getByTestId('sheet-tab-act-2');
         expect(activeTab03.className).toContain('font-semibold');
+        // REF-17: Header badge & sub-target switcher sync with scrollSpyActIndex (Act 03)
+        expect(screen.getByTestId('sheet-header-act-badge').textContent).toBe('Act 03 • The Crucible');
+        const cloudAiHeaderPill = screen.getByTestId('sheet-subtarget-cloud-ai');
+        expect(cloudAiHeaderPill).toBeDefined();
+        act(() => {
+          fireEvent.click(cloudAiHeaderPill);
+        });
+        expect(selectSubTarget).toHaveBeenCalledWith(2, 'cloud-ai', { emitCallback: false });
       } finally {
         vi.useRealTimers();
       }
@@ -623,6 +651,394 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
       expect(highlightedCards.length).toBe(1);
     } finally {
       activeMockController = null;
+      if (origScrollHeightDesc) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeightDesc);
+      if (origInnerHeightDesc) Object.defineProperty(window, 'innerHeight', origInnerHeightDesc);
+      if (origScrollYDesc) Object.defineProperty(window, 'scrollY', origScrollYDesc);
+    }
+  });
+
+  it('closes only CaseStudyModal or PressModal on first Escape when stacked over SlideOverInspectionSheet, then closes the sheet on second Escape (REF-01)', () => {
+    render(<App />);
+
+    const sheet = screen.getByTestId('slide-over-inspection-sheet');
+    act(() => {
+      fireEvent.click(screen.getByTestId('whisper-open-dossier-btn'));
+    });
+    expect(sheet.getAttribute('data-sheet-open')).toBe('true');
+
+    // 1. Open CaseStudyModal from Act 05 inside SlideOverInspectionSheet
+    const act5Section = sheet.querySelector('[data-sheet-chapter="4"]') as HTMLElement;
+    const inspectCaseStudyBtn = within(act5Section).getAllByRole('button', { name: /inspect drawer/i })[0]!;
+    act(() => {
+      fireEvent.click(inspectCaseStudyBtn);
+    });
+    expect(screen.getByRole('dialog')).toBeDefined();
+    expect(sheet.getAttribute('data-sheet-open')).toBe('true');
+
+    // First Escape closes CaseStudyModal ONLY
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sheet.getAttribute('data-sheet-open')).toBe('true');
+
+    // Second Escape closes SlideOverInspectionSheet
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(sheet.getAttribute('data-sheet-open')).toBe('false');
+
+    // 2. Repeat for PressModal via Inspect Trophy Proof in Act 04
+    act(() => {
+      fireEvent.click(screen.getByTestId('whisper-open-dossier-btn'));
+    });
+    expect(sheet.getAttribute('data-sheet-open')).toBe('true');
+
+    const inspectTrophyBtn = within(sheet).getByRole('button', { name: /inspect trophy proof/i });
+    inspectTrophyBtn.focus();
+    act(() => {
+      fireEvent.click(inspectTrophyBtn);
+    });
+    expect(screen.getByRole('dialog')).toBeDefined();
+
+    // First Escape closes PressModal ONLY and restores focus to Inspect Trophy Proof inside the sheet
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sheet.getAttribute('data-sheet-open')).toBe('true');
+    expect(document.activeElement).toBe(inspectTrophyBtn);
+
+    // Second Escape closes SlideOverInspectionSheet
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(sheet.getAttribute('data-sheet-open')).toBe('false');
+  });
+
+  it('moves focus into SlideOverInspectionSheet on open and restores focus on close at 1280px and 375px including unmounted hotspot pins (REF-02)', () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    try {
+      // 1. Desktop 1280x800: Whisper trigger -> open sheet -> Escape restores focus
+      Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+      const { unmount } = render(<App />);
+
+      const sheetDesktop = screen.getByTestId('slide-over-inspection-sheet');
+      const whisperOpenDesktop = screen.getByTestId('whisper-open-dossier-btn');
+      whisperOpenDesktop.focus();
+      act(() => {
+        fireEvent.click(whisperOpenDesktop);
+      });
+      expect(sheetDesktop.contains(document.activeElement)).toBe(true);
+
+      act(() => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+      });
+      expect(sheetDesktop.getAttribute('data-sheet-open')).toBe('false');
+      expect(document.activeElement).toBe(whisperOpenDesktop);
+      unmount();
+
+      // 2. Mobile 375x812: WhisperStageHUD becomes inert while open, then un-inerts & receives focus on close
+      Object.defineProperty(window, 'innerWidth', { value: 375, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 812, configurable: true });
+      render(<App />);
+
+      const sheetMobile = screen.getByTestId('slide-over-inspection-sheet');
+      const whisperHudMobile = screen.getByTestId('whisper-stage-hud');
+      const whisperOpenMobile = screen.getByTestId('whisper-open-dossier-btn');
+      whisperOpenMobile.focus();
+      act(() => {
+        fireEvent.click(whisperOpenMobile);
+      });
+      expect(whisperHudMobile.hasAttribute('inert') || whisperHudMobile.inert).toBe(true);
+      expect(sheetMobile.contains(document.activeElement)).toBe(true);
+
+      act(() => {
+        fireEvent.click(screen.getByTestId('close-inspection-sheet-btn'));
+      });
+      expect(whisperHudMobile.hasAttribute('inert')).toBe(false);
+      expect(document.activeElement).toBe(whisperOpenMobile);
+
+      // 3. Mobile 375x812: DiegeticHotspotLayer unmounts portrait pin while open, then remounts & restores focus on close
+      const hotspotPin = screen.getByTestId('diegetic-hotspot-strategy-table');
+      hotspotPin.focus();
+      act(() => {
+        fireEvent.click(hotspotPin);
+      });
+      expect(screen.queryByTestId('diegetic-hotspot-strategy-table')).toBeNull();
+      expect(sheetMobile.contains(document.activeElement)).toBe(true);
+
+      act(() => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+      });
+      const remountedPin = screen.getByTestId('diegetic-hotspot-strategy-table');
+      expect(document.activeElement).toBe(remountedPin);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
+    }
+  });
+
+  it('renders all Act 03 credentials on the first click of "All Credentials" after Product & BA and supports subsequent filtering (REF-04)', () => {
+    render(<App />);
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('whisper-open-dossier-btn'));
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId('sheet-tab-act-2'));
+    });
+
+    const sheet = screen.getByTestId('slide-over-inspection-sheet');
+    const act3Section = sheet.querySelector('[data-sheet-chapter="2"]') as HTMLElement;
+
+    // Filter to Product & BA (2 credentials)
+    act(() => {
+      fireEvent.click(within(act3Section).getByRole('button', { name: /product & ba/i }));
+    });
+    expect(act3Section.querySelectorAll('[data-subtarget-active]').length).toBe(2);
+
+    // Single click on All Credentials must immediately render all CREDENTIALS.length (9) entries
+    act(() => {
+      fireEvent.click(within(act3Section).getByRole('button', { name: /all credentials/i }));
+    });
+    expect(act3Section.querySelectorAll('[data-subtarget-active]').length).toBe(CREDENTIALS.length);
+    for (const cred of CREDENTIALS) {
+      expect(within(act3Section).getByText(cred.title)).toBeDefined();
+    }
+    expect(screen.getByTestId('sheet-subtarget-cloud-ai').getAttribute('aria-pressed')).toBe('false');
+
+    // Subsequent click on Cloud & AI subtarget still filters cleanly to 3 Cloud & AI entries
+    act(() => {
+      fireEvent.click(screen.getByTestId('sheet-subtarget-cloud-ai'));
+    });
+    expect(act3Section.querySelectorAll('[data-subtarget-active]').length).toBe(3);
+    expect(screen.getByTestId('sheet-subtarget-cloud-ai').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('uses instant scroll on initial open and long jumps, smooth scroll on short tab hops, and resets scroll-spy on reopen (REF-06)', () => {
+    const origScrollHeightDesc = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    const origInnerHeightDesc = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const origScrollYDesc = Object.getOwnPropertyDescriptor(window, 'scrollY');
+
+    try {
+      let currentScrollY = 4000;
+      Object.defineProperty(document.documentElement, 'scrollHeight', { value: 4800, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+      Object.defineProperty(window, 'scrollY', { get: () => currentScrollY, configurable: true });
+
+      render(<App />);
+
+      const sheet = screen.getByTestId('slide-over-inspection-sheet');
+      const scroller = sheet.querySelector('.overflow-y-auto') as HTMLElement;
+      expect(scroller).not.toBeNull();
+
+      let currentScrollTop = 0;
+      Object.defineProperty(scroller, 'clientHeight', { value: 600, configurable: true });
+      Object.defineProperty(scroller, 'scrollTop', {
+        get: () => currentScrollTop,
+        set: (val: number) => {
+          currentScrollTop = val;
+        },
+        configurable: true,
+      });
+      scroller.getBoundingClientRect = () =>
+        ({ top: 100, bottom: 700, height: 600, left: 20, right: 355, width: 335, x: 20, y: 100, toJSON: () => {} }) as DOMRect;
+
+      Array.from(scroller.querySelectorAll('[data-sheet-chapter]')).forEach((sec) => {
+        const idx = Number(sec.getAttribute('data-sheet-chapter'));
+        (sec as HTMLElement).getBoundingClientRect = () => {
+          const baseTop = 116 + idx * 700 - currentScrollTop;
+          return {
+            top: baseTop,
+            bottom: baseTop + 680,
+            height: 680,
+            left: 20,
+            right: 355,
+            width: 335,
+            x: 20,
+            y: baseTop,
+            toJSON: () => {},
+          } as DOMRect;
+        };
+      });
+
+      const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+        if (opts && typeof opts === 'object' && typeof opts.top === 'number') {
+          currentScrollTop = opts.top;
+        }
+      });
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+
+      // 1. Initial open directly on Act 06 (chapter 5) -> instant scroll
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      act(() => {
+        fireEvent.click(screen.getByTestId('whisper-open-dossier-btn'));
+      });
+      expect(scrollToSpy).toHaveBeenCalledTimes(1);
+      expect(scrollToSpy.mock.calls[0]?.[0]).toMatchObject({ behavior: 'instant' });
+      expect(currentScrollTop).toBeGreaterThan(3000);
+
+      // 2. Short interactive hop while open (Act 06 -> Act 05, distance 700px <= 1400px) -> smooth scroll
+      act(() => {
+        fireEvent.click(screen.getByTestId('sheet-tab-act-4'));
+      });
+      expect(scrollToSpy).toHaveBeenCalledTimes(2);
+      expect(scrollToSpy.mock.calls[1]?.[0]).toMatchObject({ behavior: 'smooth' });
+
+      // 3. Long interactive jump while open (Act 05 -> Act 01, distance 2800px > 1400px) -> instant scroll
+      act(() => {
+        fireEvent.click(screen.getByTestId('sheet-tab-act-0'));
+      });
+      expect(scrollToSpy).toHaveBeenCalledTimes(3);
+      expect(scrollToSpy.mock.calls[2]?.[0]).toMatchObject({ behavior: 'instant' });
+
+      // 4. Simulate scroll-spy highlighting Act 03, then close & reopen on Act 01 -> scrollSpyActIndex must reset
+      act(() => {
+        scroller.dispatchEvent(new Event('scrollend'));
+      });
+      currentScrollTop = 1400;
+      act(() => {
+        fireEvent.scroll(scroller);
+      });
+      expect(screen.getByTestId('sheet-tab-act-2').getAttribute('aria-pressed')).toBe('true');
+
+      currentScrollY = 0;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      act(() => {
+        fireEvent.click(screen.getByTestId('close-inspection-sheet-btn'));
+      });
+      act(() => {
+        fireEvent.click(screen.getByTestId('whisper-open-dossier-btn'));
+      });
+      expect(screen.getByTestId('sheet-tab-act-0').getAttribute('aria-pressed')).toBe('true');
+      expect(screen.getByTestId('sheet-tab-act-2').getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      if (origScrollHeightDesc) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeightDesc);
+      if (origInnerHeightDesc) Object.defineProperty(window, 'innerHeight', origInnerHeightDesc);
+      if (origScrollYDesc) Object.defineProperty(window, 'scrollY', origScrollYDesc);
+    }
+  });
+
+  it('syncs document.documentElement.dataset.reducedMotion and suppresses HUD motion classes when toggling Reduce 3D Motion (REF-15)', () => {
+    const { container, unmount } = render(<App />);
+
+    expect(document.documentElement.dataset.reducedMotion).toBe('false');
+    expect(container.querySelector('.hotspot-pulse-ring')).not.toBeNull();
+    expect(container.querySelector('.cinema-reveal')).not.toBeNull();
+
+    const motionBtn = screen.getByRole('button', { name: 'Reduce 3D Motion' });
+    act(() => {
+      fireEvent.click(motionBtn);
+    });
+
+    expect(document.documentElement.dataset.reducedMotion).toBe('true');
+    expect(container.querySelector('.hotspot-pulse-ring')).toBeNull();
+    expect(container.querySelector('.cinema-reveal')).toBeNull();
+    expect(container.querySelector('.animate-pulse')).toBeNull();
+
+    unmount();
+    expect(document.documentElement.dataset.reducedMotion).toBeUndefined();
+  });
+
+  it('scrolls back to the active chapter and resets scroll-spy header badge when clicking a tab matching activeActIndex after manual scroll-spy (REF-17)', () => {
+    const origScrollHeightDesc = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    const origInnerHeightDesc = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const origScrollYDesc = Object.getOwnPropertyDescriptor(window, 'scrollY');
+    const origScrollTo = window.scrollTo;
+
+    try {
+      let currentScrollY = 0;
+      Object.defineProperty(document.documentElement, 'scrollHeight', { value: 4800, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+      Object.defineProperty(window, 'scrollY', { get: () => currentScrollY, configurable: true });
+      window.scrollTo = ((optsOrX: ScrollToOptions | number, y?: number) => {
+        if (typeof optsOrX === 'number') {
+          currentScrollY = y ?? 0;
+        } else if (optsOrX && typeof optsOrX.top === 'number') {
+          currentScrollY = optsOrX.top;
+        }
+      }) as typeof window.scrollTo;
+
+      render(<App />);
+
+      const sheet = screen.getByTestId('slide-over-inspection-sheet');
+      const scroller = sheet.querySelector('.overflow-y-auto') as HTMLElement;
+      expect(scroller).not.toBeNull();
+
+      let currentScrollTop = 0;
+      Object.defineProperty(scroller, 'clientHeight', { value: 600, configurable: true });
+      Object.defineProperty(scroller, 'scrollTop', {
+        get: () => currentScrollTop,
+        set: (val: number) => {
+          currentScrollTop = val;
+        },
+        configurable: true,
+      });
+      scroller.getBoundingClientRect = () =>
+        ({ top: 100, bottom: 700, height: 600, left: 20, right: 355, width: 335, x: 20, y: 100, toJSON: () => {} }) as DOMRect;
+
+      Array.from(scroller.querySelectorAll('[data-sheet-chapter]')).forEach((sec) => {
+        const idx = Number(sec.getAttribute('data-sheet-chapter'));
+        (sec as HTMLElement).getBoundingClientRect = () => {
+          const baseTop = 116 + idx * 700 - currentScrollTop;
+          return {
+            top: baseTop,
+            bottom: baseTop + 680,
+            height: 680,
+            left: 20,
+            right: 355,
+            width: 335,
+            x: 20,
+            y: baseTop,
+            toJSON: () => {},
+          } as DOMRect;
+        };
+      });
+
+      const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+        if (opts && typeof opts === 'object' && typeof opts.top === 'number') {
+          currentScrollTop = opts.top;
+        }
+      });
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+
+      // Open sheet while page is on Act 01 (activeActIndex === 0)
+      act(() => {
+        fireEvent.click(screen.getByTestId('whisper-open-dossier-btn'));
+      });
+      expect(screen.getByTestId('sheet-header-act-badge').textContent).toBe('Act 01 • Titanium Atelier');
+
+      // Clear programmatic scroll guard and manually scroll inner container to Chapter 04
+      act(() => {
+        scroller.dispatchEvent(new Event('scrollend'));
+      });
+      currentScrollTop = 2100;
+      act(() => {
+        fireEvent.scroll(scroller);
+      });
+      expect(screen.getByTestId('sheet-header-act-badge').textContent).toBe('Act 04 • The Alpine Summit');
+      expect(screen.getByTestId('sheet-tab-act-3').getAttribute('aria-pressed')).toBe('true');
+
+      // Click tab 01 (which matches activeActIndex === 0) -> must scroll back & reset badge to Act 01
+      const callsBeforeTab0 = scrollToSpy.mock.calls.length;
+      act(() => {
+        fireEvent.click(screen.getByTestId('sheet-tab-act-0'));
+      });
+      expect(scrollToSpy.mock.calls.length).toBe(callsBeforeTab0 + 1);
+      expect(currentScrollTop).toBeLessThan(100);
+      expect(screen.getByTestId('sheet-header-act-badge').textContent).toBe('Act 01 • Titanium Atelier');
+      expect(screen.getByTestId('sheet-tab-act-0').getAttribute('aria-pressed')).toBe('true');
+      expect(screen.getByTestId('sheet-tab-act-3').getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      window.scrollTo = origScrollTo;
       if (origScrollHeightDesc) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeightDesc);
       if (origInnerHeightDesc) Object.defineProperty(window, 'innerHeight', origInnerHeightDesc);
       if (origScrollYDesc) Object.defineProperty(window, 'scrollY', origScrollYDesc);
