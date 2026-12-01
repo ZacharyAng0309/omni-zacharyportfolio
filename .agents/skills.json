@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {
+      "path": "../../.agents/skill-packs",
+      "include_only": [
+        "threejs",
+        "blender",
+        "interactive-3d-avatar",
+        "r3f-ingestor",
+        "google-stitch",
+        "comfy"
+      ]
+    }
+  ]
+}
