@@ -13,6 +13,8 @@ export interface CinemaTimelineHUDProps {
   onScrubProgress?: (nextProgress: number) => void;
 }
 
+const SCRUB_DRAG_THRESHOLD_PX = 4;
+
 export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
   scrollProgress,
   activeSection,
@@ -24,6 +26,13 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
+  const pendingButtonDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+  } | null>(null);
+  const suppressNextButtonClickRef = useRef(false);
+  const suppressResetTimerRef = useRef<number | null>(null);
+  const windowDragCleanupRef = useRef<(() => void) | null>(null);
   const keyboardRatioRef = useRef<number | null>(null);
   const lastKeyboardSeekRef = useRef<number | null>(null);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
@@ -112,50 +121,177 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
     [clampedProgress, seekRatio]
   );
 
+  const updateHoverFromClientX = useCallback((clientX: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0) {
+      setHoverRatio(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)));
+    }
+  }, []);
+
+  const clearKeyboardSeekState = useCallback(() => {
+    keyboardRatioRef.current = null;
+    lastKeyboardSeekRef.current = null;
+    setKeyboardRatio(null);
+  }, []);
+
+  const scheduleClickSuppressionReset = useCallback(() => {
+    if (typeof window === 'undefined') {
+      suppressNextButtonClickRef.current = false;
+      return;
+    }
+    if (suppressResetTimerRef.current !== null) {
+      window.clearTimeout(suppressResetTimerRef.current);
+    }
+    suppressResetTimerRef.current = window.setTimeout(() => {
+      suppressNextButtonClickRef.current = false;
+      suppressResetTimerRef.current = null;
+    }, 0);
+  }, []);
+
+  const detachWindowDragListeners = useCallback(() => {
+    windowDragCleanupRef.current?.();
+    windowDragCleanupRef.current = null;
+  }, []);
+
+  const attachWindowDragListeners = useCallback(() => {
+    if (typeof window === 'undefined' || windowDragCleanupRef.current) return;
+
+    const onWindowPointerMove = (ev: PointerEvent) => {
+      const pending = pendingButtonDragRef.current;
+      if (pending) {
+        if (ev.pointerId !== pending.pointerId) return;
+        if (Math.abs(ev.clientX - pending.startX) > SCRUB_DRAG_THRESHOLD_PX) {
+          pendingButtonDragRef.current = null;
+          isDraggingRef.current = true;
+          suppressNextButtonClickRef.current = true;
+          clearKeyboardSeekState();
+          try {
+            trackRef.current?.setPointerCapture?.(ev.pointerId);
+          } catch {
+            // Ignore NotFoundError for synthetic or already-ended pointer IDs
+          }
+          updateHoverFromClientX(ev.clientX);
+          seekFromClientX(ev.clientX, false);
+        }
+        return;
+      }
+      if (!isDraggingRef.current) return;
+      updateHoverFromClientX(ev.clientX);
+      seekFromClientX(ev.clientX, false);
+    };
+
+    const onWindowPointerEnd = (ev: PointerEvent) => {
+      if (pendingButtonDragRef.current?.pointerId === ev.pointerId) {
+        pendingButtonDragRef.current = null;
+      }
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        try {
+          if (trackRef.current?.hasPointerCapture?.(ev.pointerId)) {
+            trackRef.current.releasePointerCapture?.(ev.pointerId);
+          }
+        } catch {
+          // Ignore NotFoundError if capture was already released
+        }
+        if (ev.type === 'pointercancel') {
+          setHoverRatio(null);
+        }
+        if (suppressNextButtonClickRef.current) {
+          scheduleClickSuppressionReset();
+        }
+      }
+      detachWindowDragListeners();
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerEnd);
+    window.addEventListener('pointercancel', onWindowPointerEnd);
+    windowDragCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+    };
+  }, [
+    clearKeyboardSeekState,
+    detachWindowDragListeners,
+    scheduleClickSuppressionReset,
+    seekFromClientX,
+    updateHoverFromClientX,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      detachWindowDragListeners();
+      if (suppressResetTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(suppressResetTimerRef.current);
+        suppressResetTimerRef.current = null;
+      }
+    };
+  }, [detachWindowDragListeners]);
+
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button > 0) return;
+      pendingButtonDragRef.current = null;
+      if (suppressResetTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(suppressResetTimerRef.current);
+        suppressResetTimerRef.current = null;
+      }
+      suppressNextButtonClickRef.current = false;
       isDraggingRef.current = true;
-      keyboardRatioRef.current = null;
-      lastKeyboardSeekRef.current = null;
-      setKeyboardRatio(null);
+      clearKeyboardSeekState();
       try {
         e.currentTarget.setPointerCapture?.(e.pointerId);
       } catch {
         // Ignore NotFoundError for synthetic or already-ended pointer IDs
       }
+      attachWindowDragListeners();
+      updateHoverFromClientX(e.clientX);
       seekFromClientX(e.clientX, true);
     },
-    [seekFromClientX]
+    [attachWindowDragListeners, clearKeyboardSeekState, seekFromClientX, updateHoverFromClientX]
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      const el = trackRef.current;
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 0) {
-          setHoverRatio(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));
-        }
+      if (!isDraggingRef.current && !pendingButtonDragRef.current) {
+        updateHoverFromClientX(e.clientX);
+        return;
       }
-      if (!isDraggingRef.current) return;
-      seekFromClientX(e.clientX, false);
+      if (isDraggingRef.current && (!windowDragCleanupRef.current || !e.nativeEvent.bubbles)) {
+        updateHoverFromClientX(e.clientX);
+        seekFromClientX(e.clientX, false);
+      }
     },
-    [seekFromClientX]
+    [seekFromClientX, updateHoverFromClientX]
   );
 
-  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    isDraggingRef.current = false;
-    try {
-      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-        e.currentTarget.releasePointerCapture?.(e.pointerId);
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      pendingButtonDragRef.current = null;
+      isDraggingRef.current = false;
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture?.(e.pointerId);
+        }
+      } catch {
+        // Ignore NotFoundError if capture was already released
       }
-    } catch {
-      // Ignore NotFoundError if capture was already released
-    }
-  }, []);
+      if (e.type === 'pointercancel') {
+        setHoverRatio(null);
+      }
+      if (suppressNextButtonClickRef.current) {
+        scheduleClickSuppressionReset();
+      }
+      detachWindowDragListeners();
+    },
+    [detachWindowDragListeners, scheduleClickSuppressionReset]
+  );
 
   const handlePointerLeave = useCallback(() => {
-    if (!isDraggingRef.current) {
+    if (!isDraggingRef.current && !pendingButtonDragRef.current) {
       setHoverRatio(null);
     }
   }, []);
@@ -327,9 +463,39 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
                   data-testid={`timeline-chapter-${act.sectionId}`}
                   title={`0${act.actIndex + 1} ${act.shortCutLabel}`}
                   aria-label={`Jump to Act 0${act.actIndex + 1} ${act.shortCutLabel}`}
-                  onClick={() => onSelectChapter(act.sectionId)}
+                  onPointerDown={(e) => {
+                    if (e.button > 0) return;
+                    if (suppressResetTimerRef.current !== null && typeof window !== 'undefined') {
+                      window.clearTimeout(suppressResetTimerRef.current);
+                      suppressResetTimerRef.current = null;
+                    }
+                    suppressNextButtonClickRef.current = false;
+                    pendingButtonDragRef.current = {
+                      pointerId: e.pointerId,
+                      startX: e.clientX,
+                    };
+                    attachWindowDragListeners();
+                  }}
+                  onPointerMove={(e) => {
+                    if (!isDraggingRef.current && !pendingButtonDragRef.current) {
+                      updateHoverFromClientX(e.clientX);
+                    }
+                  }}
+                  onClick={(e) => {
+                    if (suppressNextButtonClickRef.current) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      suppressNextButtonClickRef.current = false;
+                      if (suppressResetTimerRef.current !== null && typeof window !== 'undefined') {
+                        window.clearTimeout(suppressResetTimerRef.current);
+                        suppressResetTimerRef.current = null;
+                      }
+                      return;
+                    }
+                    onSelectChapter(act.sectionId);
+                  }}
                   style={{ left: `${pct}%` }}
-                  className="group absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-5 min-[360px]:w-6 h-11 sm:w-11 sm:h-11 flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
+                  className="group absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-5 min-[360px]:w-6 h-11 sm:w-11 sm:h-11 flex items-center justify-center rounded-full cursor-pointer touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
                 >
                   <span
                     aria-hidden="true"

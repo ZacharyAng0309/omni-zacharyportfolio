@@ -256,7 +256,6 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
   const { sheetLeftPx, sheetLeftPct } = getInspectionSheetBounds(viewport.width);
   const sheetCullBufferPct = Math.max(3, (24 / Math.max(viewport.width, 1)) * 100);
   const isWhisperVisible = !(isSheetOpen && viewport.width < 1024);
-  const applyHudClamping = isSheetOpen || viewport.width < 1280;
 
   const placedPins: Array<{ xPx: number; yPx: number }> = [];
   const preparedHotspots = hotspots.flatMap((hotspot, idx) => {
@@ -286,7 +285,7 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
     let safeYPercent = baseSafeY;
     let finalXPercent = hotspot.xPercent;
 
-    if (applyHudClamping && viewport.width > 0 && viewport.height > 0) {
+    if (viewport.width > 0 && viewport.height > 0) {
       const origMaxCenterYPx = (baseSafeY / 100) * viewport.height;
       const minYpx = 0.14 * viewport.height;
       const whisperRect = hudBounds.whisper;
@@ -378,11 +377,6 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
         safeYPercent = yPx <= minYpx + 0.01 ? 14 : Math.max(14, (yPx / viewport.height) * 100);
       }
       placedPins.push({ xPx, yPx });
-    } else if (viewport.width > 0 && viewport.height > 0) {
-      placedPins.push({
-        xPx: pinCenterPx,
-        yPx: (safeYPercent / 100) * viewport.height,
-      });
     }
 
     return [

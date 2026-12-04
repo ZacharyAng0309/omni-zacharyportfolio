@@ -440,3 +440,18 @@ All 25 items (`REF-01`–`REF-25`) were executed across Waves 1–4 and independ
   - `node scripts/audit-webgl-governance.mjs --project ZacharyPortfolio` (`d:\omni-workstation`): **exit `0`** (`0` violations).
   - `npm test` (`d:\omni-workstation`): **exit `0`**, **`22/22` tests passed** in `9948.18ms` (**VaultLinter `100/100`**, `277` audited notes, `890` wikilinks, `0` errors, `0` warnings).
   - **R2 Guardrails Confirmed:** All `7` `public/models/**/*.glb` remain Git LFS tracked and unmodified; `.github/workflows/deploy.yml` remains `on: workflow_dispatch:` only; Act 1 plinth copy `'3.75 FIRST-CLASS BSC • 3.89 DIP'` and `PropertyMixer` head-gaze math remain intact.
+
+### 5.4 Continuation Verification & Remediation Pass (2026-12-03/04 — Teamwork Victory Audit)
+
+- **Scope:** Full independent re-verification of `REF-01`–`REF-25` and known regressions `(a)`–`(e)` across static code, unit/integration suites, and adversarial multi-viewport Chromium CDP probes (`320x568`–`1440x900`), with zero test modifications (`0` diffs in `src/test/**`).
+- **Remediations Landed (`3` HUD Components):**
+  - `src/components/DiegeticHotspotLayer.tsx` (`REF-09` / `REG-D`): Removed the `viewport.width < 1280` gate on HUD clamping so `hudBounds.whisper`/`dock` clamping runs at `>= 1280px` closed as well, clearing the `1280x800` `#summit` `schaan-hq` vs `WhisperStageHUD` overlap (`8.00px` clearance, `0` overlaps across 120 CDP cells).
+  - `src/components/CinemaTimelineHUD.tsx` (`REF-16`): Added `> 4px` horizontal pointer-drag promotion from sibling chapter buttons (`pendingButtonDragRef`, `window` pointer listeners with unmount cleanup, deferred `setPointerCapture`, `suppressNextButtonClickRef`, `touch-none`), fixing `320x568` off-center timeline scrubbing while preserving tap/click chapter jumps and `0px` dot overlap.
+  - `src/components/SlideOverInspectionSheet.tsx` (`REF-17`): Switched `<aside>` to `transition-[transform,opacity] duration-300` and chapter tabs to `transition-colors`, preserved `xl:order-2`/`xl:w-auto`, and compacted `xl:` tabs (`xl:min-w-[26px]`) and badge tracking (`xl:tracking-[0.11em]`) (`0/30` badge truncations, `0/16` resize collapses across `1024 <-> 1280 <-> 1440`).
+- **Independent Verification Gates (`VICTORY CONFIRMED`):**
+  - `npm run build` (`projects/ZacharyPortfolio`): **exit `0`** (`2041` modules in `2.45s`, `0` TS/bundler errors).
+  - `npm run lint` (`projects/ZacharyPortfolio`): **exit `0`** (`0` warnings, `0` errors across `68` files / `116` rules in `80ms`).
+  - `npm test` (`projects/ZacharyPortfolio`, Chromium CDP): **exit `0`** (**`20/20` suites, `228/228` tests** in `152.83s`; `11/11` golden baselines `<= 0.02%` pixel diff vs `1.50%` threshold).
+  - `node scripts/audit-webgl-governance.mjs --project ZacharyPortfolio` (`d:\omni-workstation`): **exit `0`** (`0` violations).
+  - `npm run audit:context` (`d:\omni-workstation`): **PASSED** (`AGENTS.md + GEMINI.md = 7909B`, `0` ghost skills).
+  - `npm test` (`d:\omni-workstation`): **exit `0`** (**`23/23` tests**, `VaultLinter` `100/100`).

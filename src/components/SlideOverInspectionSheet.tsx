@@ -408,7 +408,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
       data-sheet-open={isOpen ? 'true' : 'false'}
       data-peek-sheet
       className={`fixed top-[122px] bottom-[calc(74px+env(safe-area-inset-bottom))] sm:top-[132px] sm:bottom-[92px] right-3 sm:right-6 z-40 w-[calc(100vw-1.5rem)] sm:w-[380px] md:w-[420px] lg:w-[440px] xl:w-[500px] max-w-xl rounded-3xl bg-[#12100e]/92 backdrop-blur-2xl border border-white/12 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-clip ${
-        isReducedMotion ? 'transition-none' : 'transition-all duration-300'
+        isReducedMotion ? 'transition-none' : 'transition-[transform,opacity] duration-300'
       } ${
         isOpen
           ? 'translate-x-0 opacity-100 pointer-events-auto'
@@ -428,7 +428,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             />
             <span
               data-testid="sheet-header-act-badge"
-              className={`text-[10px] font-mono uppercase tracking-[0.08em] sm:tracking-[0.15em] font-semibold truncate ${
+              className={`text-[10px] font-mono uppercase tracking-[0.08em] sm:tracking-[0.15em] xl:tracking-[0.11em] font-semibold truncate ${
                 isReducedMotion ? 'transition-none' : 'transition-colors duration-300'
               }`}
               style={{ color: headerAct.accentColor }}
@@ -437,7 +437,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             </span>
           </div>
 
-          {/* Compact 01..06 Chapter Switcher (Wrapped sub-row below xl so actBadge never truncates) */}
+          {/* Compact 01..06 Chapter Switcher (Wrapped below xl:, inline on xl+) */}
           <div
             className="order-3 xl:order-2 w-full xl:w-auto flex items-center justify-between xl:justify-start gap-1"
             role="group"
@@ -469,8 +469,8 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                         }
                       : undefined
                   }
-                  className={`relative inline-flex items-center justify-center flex-1 xl:flex-none min-w-[26px] min-h-[28px] sm:min-w-[30px] sm:min-h-[32px] xl:min-h-[34px] px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
-                    isReducedMotion ? 'transition-none' : 'transition-all'
+                  className={`relative inline-flex items-center justify-center flex-1 xl:flex-none min-w-[26px] min-h-[28px] sm:min-w-[30px] xl:min-w-[26px] sm:min-h-[32px] xl:min-h-[34px] px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                    isReducedMotion ? 'transition-none' : 'transition-colors'
                   } cursor-pointer border before:content-[''] before:absolute before:-inset-y-1.5 xl:before:inset-y-0 before:inset-x-0 ${
                     isCurrent
                       ? 'font-semibold'
