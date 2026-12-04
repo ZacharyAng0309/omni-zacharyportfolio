@@ -43,7 +43,7 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
 
     it('reports graphics backend detection and provides WebGL2 fallback', () => {
       const controller = new SceneController(container);
-      expect(['webgl2', 'webgpu']).toContain(controller.getBackend());
+      expect(controller.getBackend()).toBe('webgl2');
       expect(typeof controller.isWebGPUSupported()).toBe('boolean');
       controller.dispose();
     });
@@ -4658,6 +4658,88 @@ describe('SceneController Modernization & 3D Spatial Persona Test Suite', () => 
         } else {
           window.__ENABLE_SCENE_DEBUG__ = prevDebugFlag;
         }
+      }
+    });
+
+    it('isolates exploded Gesture_Present to its owning act, tracks animated hotspot anchors, isolates pointerId drag, and recovers/halts on context loss & permanent render errors', () => {
+      const controller = new SceneController(container);
+      try {
+        // 1. Cross-act explode state must NOT hijack companion Gesture_Present on another act
+        controller.updateScroll(0);
+        controller.triggerSceneAction('explode_strata', { section: 'hero', exploded: true, immediate: true });
+        controller.animateTick(0.05);
+        expect(controller.getCompanionActionState()).toBe('present');
+
+        controller.updateScroll(0.2); // Act 2
+        controller.animateTick(0.05);
+        expect(controller.getCompanionActionState()).not.toBe('present');
+
+        controller.updateScroll(0.8); // Act 5
+        controller.triggerSceneAction('explode_strata', { section: 'ai-solutions', exploded: true, immediate: true });
+        controller.animateTick(0.05);
+        expect(controller.getCompanionActionState()).toBe('present');
+
+        controller.updateScroll(0.6); // Act 4
+        controller.animateTick(0.05);
+        expect(controller.getCompanionActionState()).not.toBe('present');
+
+        // 2. Dynamic hotspot anchors track Act 1 explode and Act 3 badge surge
+        controller.updateScroll(0);
+        controller.triggerSceneAction('explode_strata', { section: 'hero', exploded: false, immediate: true });
+        controller.animateTick(0.5);
+        const yCollapsed = controller.getProjectedHotspots(0).find((h) => h.id === 'strategy-table')?.yPercent ?? 0;
+
+        controller.triggerSceneAction('explode_strata', { section: 'hero', exploded: true, immediate: true });
+        for (let i = 0; i < 40; i++) controller.animateTick(0.05);
+        const yExploded = controller.getProjectedHotspots(0).find((h) => h.id === 'strategy-table')?.yPercent ?? 0;
+        expect(yExploded).toBeLessThan(yCollapsed);
+
+        controller.setReducedMotion(true);
+        controller.updateScroll(0.4);
+        controller.animateTick(0.05);
+        controller.setReducedMotion(false);
+        const cloudIdle = controller.getProjectedHotspots(2).find((h) => h.id === 'cloud-ai')?.yPercent ?? 0;
+        controller.triggerSceneAction('badge_surge', { immediate: true });
+        const cloudSurge = controller.getProjectedHotspots(2).find((h) => h.id === 'cloud-ai')?.yPercent ?? 0;
+        expect(cloudSurge).toBeLessThan(cloudIdle);
+
+        // 3. Multi-touch secondary pointer release does not abort active primary pointer drag
+        const canvasEl = controller.getRenderer().domElement;
+        controller.updateScroll(0);
+        const rotBeforeDrag = controller.getEnterpriseAIEngine()?.rotation.y ?? 0;
+        canvasEl.dispatchEvent(Object.assign(new MouseEvent('pointerdown', { clientX: 200, clientY: 200, button: 0, bubbles: true }), { pointerId: 1, isPrimary: true }));
+        // Secondary finger touches & lifts
+        canvasEl.dispatchEvent(Object.assign(new MouseEvent('pointerdown', { clientX: 400, clientY: 200, button: 0, bubbles: true }), { pointerId: 2, isPrimary: false }));
+        window.dispatchEvent(Object.assign(new MouseEvent('pointerup', { clientX: 400, clientY: 200, button: 0, bubbles: true }), { pointerId: 2, isPrimary: false }));
+        // Primary finger continues drag
+        window.dispatchEvent(Object.assign(new MouseEvent('pointermove', { clientX: 320, clientY: 200, bubbles: true }), { pointerId: 1, isPrimary: true }));
+        controller.animateTick(0.016);
+        const rotAfterDrag = controller.getEnterpriseAIEngine()?.rotation.y ?? 0;
+        expect(Math.abs(rotAfterDrag - rotBeforeDrag)).toBeGreaterThan(0.05);
+        window.dispatchEvent(Object.assign(new MouseEvent('pointerup', { clientX: 320, clientY: 200, button: 0, bubbles: true }), { pointerId: 1, isPrimary: true }));
+
+        // 4. WebGL context loss/restore lifecycle & 30 consecutive render error circuit breaker
+        const lostEv = new Event('webglcontextlost', { cancelable: true });
+        canvasEl.dispatchEvent(lostEv);
+        expect(lostEv.defaultPrevented).toBe(true);
+        expect(controller.isContextLost()).toBe(true);
+        canvasEl.dispatchEvent(new Event('webglcontextrestored'));
+        expect(controller.isContextLost()).toBe(false);
+
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const renderSpy = vi.spyOn(controller.getRenderer(), 'render').mockImplementation(() => {
+          throw new Error('simulated GPU failure');
+        });
+        const animateMethod = (controller as unknown as { animate: () => void }).animate;
+        for (let i = 0; i < 31; i++) {
+          animateMethod();
+        }
+        expect(controller.isRenderLoopHalted()).toBe(true);
+        expect(controller.getRenderErrorCount()).toBe(30);
+        renderSpy.mockRestore();
+        warnSpy.mockRestore();
+      } finally {
+        controller.dispose();
       }
     });
   });

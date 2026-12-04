@@ -215,7 +215,7 @@ export default function App() {
   }, []);
 
   const handleSelectSubTarget = useCallback(
-    (actIndex: number, subTargetId: string | null) => {
+    (actIndex: number, subTargetId: string | null, options?: { silent?: boolean }) => {
       setSelectedActOverride(actIndex);
       setActiveSubTargetId(subTargetId);
       setIsSheetOpen(true);
@@ -229,7 +229,10 @@ export default function App() {
         setPendingNavAct(null);
       }
       if (controller) {
-        controller.selectSubTarget(actIndex, subTargetId, { emitCallback: false });
+        controller.selectSubTarget(actIndex, subTargetId, {
+          emitCallback: false,
+          silent: options?.silent,
+        });
       }
     },
     [activeAct.actIndex, controller, scrollTo]
@@ -279,7 +282,7 @@ export default function App() {
   }, []);
 
   const handleOpenDirectDispatch = useCallback(() => {
-    handleSelectSubTarget(5, 'direct-dispatch');
+    handleSelectSubTarget(5, 'direct-dispatch', { silent: true });
   }, [handleSelectSubTarget]);
 
   const handleClosePressModal = useCallback(() => {
@@ -292,6 +295,12 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen bg-[#050507] text-neutral-100 font-sans selection:bg-blue-500/30 selection:text-white">
+      <a
+        href="#whisper-narrative"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-full focus:bg-[#F4F0EA] focus:text-[#050507] focus:text-xs focus:font-semibold focus:shadow-lg"
+      >
+        Skip to active chapter narrative
+      </a>
       {/* Spring-Lerped Magnetic Hardware Cursor */}
       <MagneticCursor accentColor={activeAct.accentColor} isReducedMotion={isReducedMotion} />
 
@@ -377,6 +386,7 @@ export default function App() {
         aria-label="6-Act Spatial Diorama Scroll Continuum"
         className="relative z-10 flex flex-col pointer-events-none select-none"
       >
+        <h1 className="sr-only">Ang Zi Yang (Zachary) — 3D Storyline Portfolio</h1>
         {WHISPER_ACTS.map((act) => (
           <section
             key={act.sectionId}

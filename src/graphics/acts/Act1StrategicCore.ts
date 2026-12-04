@@ -531,6 +531,7 @@ export class Act1StrategicCore implements InteractiveAct {
     const dBezelGeo = new THREE.BoxGeometry(0.50, 0.34, 0.018);
     const dScreenGeo = new THREE.PlaneGeometry(0.46, 0.30);
     const dHaloGeo = new THREE.TorusGeometry(0.175, 0.0045, 12, 48);
+    const dMountGeo = new THREE.BoxGeometry(0.06, 0.075, 0.048);
     this.disposableGeos.push(
       dPlinthGeo,
       dPlinthCollarGeo,
@@ -540,7 +541,8 @@ export class Act1StrategicCore implements InteractiveAct {
       dCapGeo,
       dBezelGeo,
       dScreenGeo,
-      dHaloGeo
+      dHaloGeo,
+      dMountGeo
     );
 
     const dPlinth = new THREE.Mesh(dPlinthGeo, dossierDarkTiMat);
@@ -569,6 +571,11 @@ export class Act1StrategicCore implements InteractiveAct {
 
     const dCap = new THREE.Mesh(dCapGeo, dossierDarkTiMat);
     dCap.position.y = 0.905;
+
+    const dMount = new THREE.Mesh(dMountGeo, dossierDarkTiMat);
+    dMount.name = 'ExecutiveDossierBracket';
+    dMount.position.set(0, 0.96, 0.0);
+    dMount.rotation.y = -0.24;
 
     let dTex: THREE.CanvasTexture | null = null;
     if (typeof document !== 'undefined') {
@@ -638,7 +645,7 @@ export class Act1StrategicCore implements InteractiveAct {
 
     const consolePivot = new THREE.Group();
     consolePivot.name = 'ExecutiveDossierConsole';
-    consolePivot.position.set(0, 0.96, 0.02);
+    consolePivot.position.set(0, 1.11, 0.04);
     consolePivot.rotation.set(-0.28, -0.24, 0, 'YXZ');
 
     const dBezel = new THREE.Mesh(dBezelGeo, dossierBrassMat);
@@ -659,7 +666,7 @@ export class Act1StrategicCore implements InteractiveAct {
     dHalo.position.set(0, 0.875, 0.0);
     this.executiveDossierHalo = dHalo;
 
-    dossierGroup.add(dPlinth, dCollar, dShaft, dNeck, dCap, consolePivot, dHalo);
+    dossierGroup.add(dPlinth, dCollar, dShaft, dNeck, dCap, dMount, consolePivot, dHalo);
     const dossierTag = {
       type: 'subTargetProp',
       actIndex: 0,
@@ -980,6 +987,10 @@ export class Act1StrategicCore implements InteractiveAct {
 
   public isEngineExplodedState(): boolean {
     return this.isEngineExploded;
+  }
+
+  public getExplodeFactor(): number {
+    return this.currentExplodeFactor;
   }
 
   public toggleExplode(): boolean {

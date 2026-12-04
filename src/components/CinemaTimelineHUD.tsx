@@ -26,6 +26,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
+  const activeDragPointerIdRef = useRef<number | null>(null);
   const pendingButtonDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -155,6 +156,19 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
     windowDragCleanupRef.current = null;
   }, []);
 
+  const isPointInsideTrack = useCallback((clientX: number, clientY: number): boolean => {
+    const el = trackRef.current;
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    return (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    );
+  }, []);
+
   const attachWindowDragListeners = useCallback(() => {
     if (typeof window === 'undefined' || windowDragCleanupRef.current) return;
 
@@ -165,6 +179,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
         if (Math.abs(ev.clientX - pending.startX) > SCRUB_DRAG_THRESHOLD_PX) {
           pendingButtonDragRef.current = null;
           isDraggingRef.current = true;
+          activeDragPointerIdRef.current = ev.pointerId;
           suppressNextButtonClickRef.current = true;
           clearKeyboardSeekState();
           try {
@@ -178,16 +193,24 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
         return;
       }
       if (!isDraggingRef.current) return;
+      if (activeDragPointerIdRef.current !== null && ev.pointerId !== activeDragPointerIdRef.current) {
+        return;
+      }
       updateHoverFromClientX(ev.clientX);
       seekFromClientX(ev.clientX, false);
     };
 
     const onWindowPointerEnd = (ev: PointerEvent) => {
-      if (pendingButtonDragRef.current?.pointerId === ev.pointerId) {
+      const matchesPending = pendingButtonDragRef.current?.pointerId === ev.pointerId;
+      const matchesActive = activeDragPointerIdRef.current === ev.pointerId;
+      if (!matchesPending && !matchesActive) return;
+
+      if (matchesPending) {
         pendingButtonDragRef.current = null;
       }
-      if (isDraggingRef.current) {
+      if (matchesActive && isDraggingRef.current) {
         isDraggingRef.current = false;
+        activeDragPointerIdRef.current = null;
         try {
           if (trackRef.current?.hasPointerCapture?.(ev.pointerId)) {
             trackRef.current.releasePointerCapture?.(ev.pointerId);
@@ -195,14 +218,16 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
         } catch {
           // Ignore NotFoundError if capture was already released
         }
-        if (ev.type === 'pointercancel') {
+        if (ev.type === 'pointercancel' || !isPointInsideTrack(ev.clientX, ev.clientY)) {
           setHoverRatio(null);
         }
         if (suppressNextButtonClickRef.current) {
           scheduleClickSuppressionReset();
         }
       }
-      detachWindowDragListeners();
+      if (!pendingButtonDragRef.current && activeDragPointerIdRef.current === null) {
+        detachWindowDragListeners();
+      }
     };
 
     window.addEventListener('pointermove', onWindowPointerMove);
@@ -216,6 +241,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
   }, [
     clearKeyboardSeekState,
     detachWindowDragListeners,
+    isPointInsideTrack,
     scheduleClickSuppressionReset,
     seekFromClientX,
     updateHoverFromClientX,
@@ -241,6 +267,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
       }
       suppressNextButtonClickRef.current = false;
       isDraggingRef.current = true;
+      activeDragPointerIdRef.current = e.pointerId;
       clearKeyboardSeekState();
       try {
         e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -270,8 +297,15 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (
+        activeDragPointerIdRef.current !== null &&
+        e.pointerId !== activeDragPointerIdRef.current
+      ) {
+        return;
+      }
       pendingButtonDragRef.current = null;
       isDraggingRef.current = false;
+      activeDragPointerIdRef.current = null;
       try {
         if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
           e.currentTarget.releasePointerCapture?.(e.pointerId);
@@ -279,7 +313,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
       } catch {
         // Ignore NotFoundError if capture was already released
       }
-      if (e.type === 'pointercancel') {
+      if (e.type === 'pointercancel' || !isPointInsideTrack(e.clientX, e.clientY)) {
         setHoverRatio(null);
       }
       if (suppressNextButtonClickRef.current) {
@@ -287,7 +321,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
       }
       detachWindowDragListeners();
     },
-    [detachWindowDragListeners, scheduleClickSuppressionReset]
+    [detachWindowDragListeners, isPointInsideTrack, scheduleClickSuppressionReset]
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -345,7 +379,7 @@ export const CinemaTimelineHUD: React.FC<CinemaTimelineHUDProps> = ({
         aria-label="Director's Cut 6-Chapter Cinema Timeline"
         data-testid="cinema-timeline-hud"
         data-peek-hide
-        className="fixed top-[66px] inset-x-0 z-30 flex justify-center px-3 pointer-events-none select-none"
+        className="fixed top-[calc(66px+env(safe-area-inset-top))] inset-x-0 z-30 flex justify-center pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pointer-events-none select-none"
       >
         <div className="pointer-events-auto w-full max-w-xl rounded-full bg-[#0a0908]/78 backdrop-blur-xl border border-white/12 px-2.5 sm:px-3 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(0,0,0,0.6)] flex items-center gap-2 sm:gap-3">
           {/* Left Micro-Slate */}

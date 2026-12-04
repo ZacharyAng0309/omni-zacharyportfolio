@@ -16,7 +16,7 @@ import {
   Send,
   CheckCircle2,
 } from 'lucide-react';
-import type { CaseStudy } from '../domain/contracts';
+import { ContactInquirySchema, type CaseStudy } from '../domain/contracts';
 import { TIMELINE_MILESTONES } from '../data/timeline';
 import { CREDENTIALS } from '../data/credentials';
 import { PRESS_CITES } from '../data/pressCites';
@@ -42,6 +42,10 @@ const isRestorableFocusTarget = (el: Element | null): el is HTMLElement => {
   if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
   if ((el as HTMLElement & { inert?: boolean }).inert) return false;
   if (el.closest('[inert], [aria-hidden="true"]')) return false;
+  if (typeof window !== 'undefined') {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+  }
   return true;
 };
 
@@ -88,6 +92,8 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
   const [formErrors, setFormErrors] = useState<{ name?: string; email?: string; message?: string }>({});
   const [submitted, setSubmitted] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const dispatchStatusRef = useRef<HTMLDivElement>(null);
   const [prevSubTargetId, setPrevSubTargetId] = useState<string | null>(activeSubTargetId);
   const [prevActIndexProp, setPrevActIndexProp] = useState<number>(activeActIndex);
   const [prevIsOpen, setPrevIsOpen] = useState<boolean>(false);
@@ -105,6 +111,12 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
   useEffect(() => {
     isReducedMotionRef.current = isReducedMotion;
   }, [isReducedMotion]);
+
+  useEffect(() => {
+    if (submitted) {
+      dispatchStatusRef.current?.focus();
+    }
+  }, [submitted]);
 
   useEffect(() => {
     return () => {
@@ -340,22 +352,49 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
     onSelectSubTarget(5, lens.id);
     if (prefill) {
       setFormData((prev) => ({ ...prev, message: lens.starterPrompt }));
+      setFormErrors((prev) => ({ ...prev, message: undefined }));
+      setSubmitted(false);
     }
   };
 
   const handleCopyEmail = () => {
     const email = 'ziyang.ang02@gmail.com';
-    try {
-      navigator.clipboard?.writeText(email).catch(() => {});
-    } catch {
-      // Ignore clipboard errors in headless environments
+    const markCopied = () => {
+      setCopyError(null);
+      setCopiedEmail(true);
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = setTimeout(() => {
+        setCopiedEmail(false);
+        copyTimeoutRef.current = null;
+      }, 2200);
+    };
+
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (clipboard && typeof clipboard.writeText === 'function') {
+      clipboard
+        .writeText(email)
+        .then(markCopied)
+        .catch(() => {
+          setCopiedEmail(false);
+          setCopyError('Clipboard unavailable — please copy ziyang.ang02@gmail.com manually.');
+        });
+      return;
     }
-    setCopiedEmail(true);
-    if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
-    copyTimeoutRef.current = setTimeout(() => {
+
+    let execCopied = false;
+    if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      try {
+        execCopied = document.execCommand('copy');
+      } catch {
+        execCopied = false;
+      }
+    }
+    if (execCopied) {
+      markCopied();
+    } else {
       setCopiedEmail(false);
-      copyTimeoutRef.current = null;
-    }, 2200);
+      setCopyError('Clipboard unavailable — please copy ziyang.ang02@gmail.com manually.');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -363,18 +402,27 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
     const trimmedName = formData.name.trim();
     const trimmedEmail = formData.email.trim();
     const trimmedMessage = formData.message.trim();
+    const parsed = ContactInquirySchema.safeParse({
+      name: trimmedName,
+      email: trimmedEmail,
+      subject: inquirySubject,
+      message: trimmedMessage,
+    });
     const nextErrors: { name?: string; email?: string; message?: string } = {};
 
-    if (!trimmedName) {
-      nextErrors.name = 'Please enter your name or organization.';
-    }
-    if (!trimmedEmail) {
-      nextErrors.email = 'Please enter your email address.';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextErrors.email = 'Please enter a valid email address.';
-    }
-    if (!trimmedMessage) {
-      nextErrors.message = 'Please share your project scope or topic.';
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const field = issue.path[0];
+        if (field === 'name' && !nextErrors.name) {
+          nextErrors.name = 'Please enter your name or organization.';
+        } else if (field === 'email' && !nextErrors.email) {
+          nextErrors.email = !trimmedEmail
+            ? 'Please enter your email address.'
+            : 'Please enter a valid email address.';
+        } else if (field === 'message' && !nextErrors.message) {
+          nextErrors.message = 'Please share your project scope or topic.';
+        }
+      }
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -407,7 +455,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
       data-testid="slide-over-inspection-sheet"
       data-sheet-open={isOpen ? 'true' : 'false'}
       data-peek-sheet
-      className={`fixed top-[122px] bottom-[calc(74px+env(safe-area-inset-bottom))] sm:top-[132px] sm:bottom-[92px] right-3 sm:right-6 z-40 w-[calc(100vw-1.5rem)] sm:w-[380px] md:w-[420px] lg:w-[440px] xl:w-[500px] max-w-xl rounded-3xl bg-[#12100e]/92 backdrop-blur-2xl border border-white/12 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-clip ${
+      className={`fixed top-[calc(122px+env(safe-area-inset-top))] bottom-[calc(74px+env(safe-area-inset-bottom))] sm:top-[calc(132px+env(safe-area-inset-top))] sm:bottom-[calc(92px+env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] sm:right-[max(1.5rem,env(safe-area-inset-right))] z-40 w-[calc(100vw-1.5rem)] sm:w-[380px] md:w-[420px] lg:w-[440px] xl:w-[500px] max-w-xl rounded-3xl bg-[#12100e]/92 backdrop-blur-2xl border border-white/12 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-clip ${
         isReducedMotion ? 'transition-none' : 'transition-[transform,opacity] duration-300'
       } ${
         isOpen
@@ -500,7 +548,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
 
         {/* Slim Sub-Target Switcher for the Highlighted/Active Act */}
         {activeSubTargets.length > 0 && (
-          <div className="flex flex-nowrap sm:flex-wrap gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex flex-nowrap sm:flex-wrap gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-sm:scroll-fade-x max-sm:pr-8">
             {activeSubTargets.map((target) => {
               const isSelected = activeSubTargetId === target.id;
               return (
@@ -700,6 +748,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
+              aria-pressed={credentialFilter === 'all'}
               onClick={() => {
                 setCredentialFilter('all');
                 onSelectSubTarget(2, null);
@@ -714,6 +763,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             </button>
             <button
               type="button"
+              aria-pressed={credentialFilter === 'cloud-ai'}
               onClick={() => {
                 setCredentialFilter('cloud-ai');
                 onSelectSubTarget(2, 'cloud-ai');
@@ -728,6 +778,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             </button>
             <button
               type="button"
+              aria-pressed={credentialFilter === 'product-ba'}
               onClick={() => {
                 setCredentialFilter('product-ba');
                 onSelectSubTarget(2, 'product-ba');
@@ -742,6 +793,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             </button>
             <button
               type="button"
+              aria-pressed={credentialFilter === 'global-wins'}
               onClick={() => {
                 setCredentialFilter('global-wins');
                 onSelectSubTarget(2, 'global-wins');
@@ -849,6 +901,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                 >
                   <button
                     type="button"
+                    aria-expanded={isExpanded}
                     onClick={() => {
                       setOpenPressId(isExpanded ? '' : cite.id);
                       onSelectSubTarget(3, 'star-press');
@@ -987,6 +1040,7 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
                 <button
                   key={lens.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => handleSelectLens(lens, true)}
                   style={isSelected ? { borderColor: lens.color } : undefined}
                   className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer flex items-center gap-1.5 border ${
@@ -1051,9 +1105,21 @@ export const SlideOverInspectionSheet: React.FC<SlideOverInspectionSheetProps> =
             </button>
           </div>
 
+          {copyError && (
+            <p role="alert" className="text-[11px] font-mono text-amber-300 px-1">
+              {copyError}
+            </p>
+          )}
+
           {/* Direct Dispatch Form */}
           {submitted ? (
-            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-center space-y-2.5">
+            <div
+              ref={dispatchStatusRef}
+              tabIndex={-1}
+              role="status"
+              aria-live="polite"
+              className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-center space-y-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+            >
               <CheckCircle2 className="w-6 h-6 mx-auto text-emerald-300" />
               <div className="text-xs font-bold">Dispatch Prepared</div>
               <p className="text-[11px] text-[#D6D0C4] leading-relaxed">

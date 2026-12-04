@@ -28,6 +28,9 @@ export function easeInOutQuint(t: number): number {
 
 function resolveReducedMotion(explicit?: boolean): boolean {
   if (typeof explicit === 'boolean') return explicit;
+  if (typeof document !== 'undefined' && document.documentElement?.dataset?.reducedMotion === 'true') {
+    return true;
+  }
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }

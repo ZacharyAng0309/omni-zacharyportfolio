@@ -279,9 +279,60 @@ describe('SoundEngine filtered harmonic pad, act atmosphere & JSDOM fallback', (
         perfNow += 55;
         s2.playHoverTick(); // allowed (>= 50ms since first)
         expect(createdOscillators.length).toBe(countBeforeHover + 2);
+
+        // 5. All other transient cues bind onended cleanup (playActTransition, playHapticClick, playHarmonicHum, playTransitionSweep)
+        for (const fn of [
+          () => s2.playActTransition(0, 2),
+          () => s2.playHapticClick(660, 0.05),
+          () => s2.playHarmonicHum(330, 0.2),
+          () => s2.playTransitionSweep(),
+        ]) {
+          const idx = createdOscillators.length;
+          fn();
+          const osc = createdOscillators[idx]! as unknown as {
+            onended?: (() => void) | null;
+            disconnect: ReturnType<typeof vi.fn>;
+          };
+          expect(typeof osc.onended).toBe('function');
+          osc.onended?.();
+          expect(osc.disconnect).toHaveBeenCalled();
+        }
       } finally {
         perfSpy.mockRestore();
       }
+
+      // 6. iOS 'interrupted' state triggers resume and restores unlock listeners via statechange
+      let stateChangeCb: (() => void) | null = null;
+      const interruptedCtx = {
+        state: 'interrupted' as unknown as AudioContextState,
+        currentTime: 0,
+        destination: {},
+        createGain: () => ({ gain: createRichParam(1), connect: vi.fn(), disconnect: vi.fn() }),
+        createAnalyser: () => ({ fftSize: 64, smoothingTimeConstant: 0.8, frequencyBinCount: 32, connect: vi.fn(), disconnect: vi.fn(), getByteFrequencyData: vi.fn() }),
+        createOscillator: () => ({ type: 'sine', frequency: createRichParam(440), connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn() }),
+        resume: vi.fn().mockImplementation(async () => {
+          interruptedCtx.state = 'running';
+        }),
+        close: vi.fn(),
+        addEventListener: vi.fn((ev: string, cb: () => void) => {
+          if (ev === 'statechange') stateChangeCb = cb;
+        }),
+        removeEventListener: vi.fn(),
+      };
+      (window as unknown as { AudioContext: unknown }).AudioContext = class {
+        constructor() {
+          return interruptedCtx;
+        }
+      };
+      const sInterrupted = new SoundEngine();
+      sInterrupted.toggleAudio();
+      expect(interruptedCtx.resume).toHaveBeenCalledTimes(1);
+      interruptedCtx.state = 'interrupted' as unknown as AudioContextState;
+      (stateChangeCb as (() => void) | null)?.();
+      window.dispatchEvent(new Event('pointerdown'));
+      expect(interruptedCtx.resume).toHaveBeenCalledTimes(2);
+      sInterrupted.dispose();
+
       s2.dispose();
     } finally {
       vi.useRealTimers();

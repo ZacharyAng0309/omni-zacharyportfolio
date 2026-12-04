@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { CinemaTimelineHUD } from '../components/CinemaTimelineHUD';
 import { formatSmpteTimecode } from '../data/whisperActs';
 import {
@@ -158,7 +158,7 @@ describe('CinemaTimelineHUD & SMPTE Timecode Formatter', () => {
     );
 
     const hud = screen.getByTestId('cinema-timeline-hud');
-    expect(hud.className).toContain('top-[66px]');
+    expect(hud.className).toContain('top-[calc(66px+env(safe-area-inset-top))]');
 
     const slider = screen.getByTestId('cinema-timeline-track');
     Object.defineProperty(slider, 'getBoundingClientRect', {
@@ -364,5 +364,54 @@ describe('CinemaTimelineHUD & SMPTE Timecode Formatter', () => {
       if (origInnerHeightDesc) Object.defineProperty(window, 'innerHeight', origInnerHeightDesc);
       if (origScrollYDesc) Object.defineProperty(window, 'scrollY', origScrollYDesc);
     }
+  });
+
+  it('promotes >4px chapter-button drag without triggering chapter click, clears hover preview on off-track release, and ignores secondary pointer release (§5.4)', () => {
+    const onSelectChapter = vi.fn();
+    const onScrubProgress = vi.fn();
+    render(
+      <CinemaTimelineHUD
+        scrollProgress={0.2}
+        activeSection="timeline"
+        onSelectChapter={onSelectChapter}
+        onScrubProgress={onScrubProgress}
+      />
+    );
+
+    const track = screen.getByTestId('cinema-timeline-track');
+    Object.defineProperty(track, 'getBoundingClientRect', {
+      value: () => ({ left: 100, width: 200, top: 40, right: 300, bottom: 68, height: 28 }),
+    });
+
+    const btn = screen.getByTestId('timeline-chapter-vault');
+    act(() => {
+      fireEvent.pointerDown(btn, { clientX: 180, clientY: 54, pointerId: 11 });
+      // Move > 4px vertically off-track and release pointer #2 first (must NOT cancel pointer #11)
+      window.dispatchEvent(Object.assign(new MouseEvent('pointermove', { clientX: 250, clientY: 120, bubbles: true }), { pointerId: 11 }));
+    });
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.75, 4));
+    expect(screen.queryByTestId('cinema-hover-preview')).not.toBeNull();
+
+    // Secondary finger lift must be ignored
+    act(() => {
+      window.dispatchEvent(Object.assign(new MouseEvent('pointerup', { clientX: 250, clientY: 120, bubbles: true }), { pointerId: 22 }));
+    });
+    expect(screen.queryByTestId('cinema-hover-preview')).not.toBeNull();
+
+    // Primary finger moves again then releases outside track (clientY = 120 > bottom 68) -> hover preview clears cleanly
+    act(() => {
+      window.dispatchEvent(Object.assign(new MouseEvent('pointermove', { clientX: 280, clientY: 120, bubbles: true }), { pointerId: 11 }));
+    });
+    expect(onScrubProgress).toHaveBeenLastCalledWith(expect.closeTo(0.9, 4));
+    act(() => {
+      window.dispatchEvent(Object.assign(new MouseEvent('pointerup', { clientX: 280, clientY: 120, bubbles: true }), { pointerId: 11 }));
+    });
+    expect(screen.queryByTestId('cinema-hover-preview')).toBeNull();
+
+    // Synthesized click right after drag promotion must be suppressed
+    act(() => {
+      fireEvent.click(btn);
+    });
+    expect(onSelectChapter).not.toHaveBeenCalled();
   });
 });

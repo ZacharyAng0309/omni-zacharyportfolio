@@ -119,6 +119,7 @@ export const CaseStudyModal: React.FC<CaseStudyModalProps> = ({ caseStudy, onClo
             </a>
           )}
           <button
+            type="button"
             onClick={onClose}
             className="px-5 py-2 rounded-full text-xs font-semibold bg-[#F4F0EA] text-[#14110f] hover:bg-white transition-colors cursor-pointer"
           >

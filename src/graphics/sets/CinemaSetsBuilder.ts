@@ -43,6 +43,7 @@ export class CinemaSetsBuilder {
   }> = [];
   private lightShaftMeshes: Array<{
     mesh: THREE.Mesh;
+    actIdx: number;
     baseRotZ: number;
     baseOpacity: number;
     phase: number;
@@ -50,6 +51,13 @@ export class CinemaSetsBuilder {
   private spotlightPodsInst: THREE.InstancedMesh | null = null;
   private spotlightPodDummy: THREE.Object3D = new THREE.Object3D();
   private gateScratchDummy: THREE.Object3D = new THREE.Object3D();
+  private static readonly ACT1_APSE_SHIFTS: ReadonlyArray<readonly [number, number]> = [
+    [5, -0.14],
+    [6, -0.24],
+    [7, -0.30],
+    [8, 0.28],
+    [9, 0.16],
+  ];
   private act1StudioMaterials: THREE.MeshStandardMaterial[] = [];
   private act1ApseGate: {
     monolithInst: THREE.InstancedMesh;
@@ -79,6 +87,9 @@ export class CinemaSetsBuilder {
     mat: THREE.MeshBasicMaterial;
     baseY: number;
     baseOpacity: number;
+    spotlightCones: THREE.InstancedMesh;
+    spotlightConeMat: THREE.MeshBasicMaterial;
+    spotlightBaseOpacity: number;
   } | null = null;
   private act4SunriseGate: {
     group: THREE.Group;
@@ -94,6 +105,8 @@ export class CinemaSetsBuilder {
     plasmaMesh: THREE.Mesh;
     plasmaMat: THREE.MeshBasicMaterial;
     airlockTrimMat: THREE.MeshBasicMaterial;
+    floorBusbarGroup: THREE.Group;
+    deepBulkheadRibs: Array<{ rib: THREE.Mesh; strip: THREE.Mesh }>;
   } | null = null;
   private act6EclipseMats: THREE.MeshBasicMaterial[] = [];
   private act6CoronaMat: THREE.MeshBasicMaterial | null = null;
@@ -340,6 +353,7 @@ export class CinemaSetsBuilder {
       group.add(mesh);
       this.lightShaftMeshes.push({
         mesh,
+        actIdx: idx,
         baseRotZ: cfg.rotZ,
         baseOpacity,
         phase: idx * 1.15 + sIdx * 0.85,
@@ -1030,6 +1044,9 @@ export class CinemaSetsBuilder {
       mat: keynoteBackdropMat,
       baseY: keynoteBaseY,
       baseOpacity: keynoteBaseOpacity,
+      spotlightCones: coneInst,
+      spotlightConeMat: coneMat,
+      spotlightBaseOpacity: 0.09,
     };
 
     this.addLightShafts(group, 2, 0x38bdf8, [
@@ -1061,10 +1078,10 @@ export class CinemaSetsBuilder {
         buildRidgeShape(
           [
             [-24, 1.4], [-20, 3.2], [-16, 1.9], [-12.5, 4.1], [-9.0, 2.3],
-            [-5.6, 4.5], [-3.4, 2.4], [-2.2, -1.6],
+            [-6.2, 4.4], [-4.8, 2.2], [-3.8, -2.4],
           ],
           -24,
-          -2.2
+          -3.8
         )
       )
     );
@@ -1072,10 +1089,10 @@ export class CinemaSetsBuilder {
       new THREE.ShapeGeometry(
         buildRidgeShape(
           [
-            [3.0, -1.6], [4.4, 2.8], [6.4, 3.8], [9.4, 4.85],
+            [4.5, -2.4], [5.8, 2.4], [7.2, 3.8], [9.8, 4.85],
             [13.5, 3.4], [17.8, 4.4], [22.0, 2.8], [24.0, 2.9],
           ],
-          3.0,
+          4.5,
           24.0
         )
       )
@@ -1112,11 +1129,11 @@ export class CinemaSetsBuilder {
       new THREE.ShapeGeometry(
         buildRidgeShape(
           [
-            [-28, 1.8], [-22, 3.9], [-16, 2.7], [-11.5, 4.7], [-7.5, 3.2],
-            [-4.2, 4.3], [-2.5, -1.8],
+            [-28, 1.8], [-22, 3.9], [-16, 2.7], [-11.5, 4.7], [-8.0, 3.2],
+            [-5.4, 4.2], [-4.0, -2.4],
           ],
           -28,
-          -2.5
+          -4.0
         )
       )
     );
@@ -1124,10 +1141,10 @@ export class CinemaSetsBuilder {
       new THREE.ShapeGeometry(
         buildRidgeShape(
           [
-            [3.2, -1.8], [5.4, 3.5], [8.8, 4.9], [13.2, 4.0],
+            [4.7, -2.4], [6.6, 3.3], [9.4, 4.9], [13.2, 4.0],
             [18.5, 5.1], [24.0, 3.6], [28.0, 3.2],
           ],
-          3.2,
+          4.7,
           28.0
         )
       )
@@ -1358,6 +1375,7 @@ export class CinemaSetsBuilder {
     // 5 Receding Monumental Octagonal Reactor Tunnel Bulkhead Ribs
     const ribGeo = this.trackGeo(new THREE.TorusGeometry(3.42, 0.16, 6, 8));
     const innerGlowGeo = this.trackGeo(new THREE.TorusGeometry(3.22, 0.032, 6, 8));
+    const deepBulkheadRibs: Array<{ rib: THREE.Mesh; strip: THREE.Mesh }> = [];
     [-1.6, -4.2, -6.9, -9.8, -12.8].forEach((rz, idx) => {
       const rib = new THREE.Mesh(ribGeo, gantrySteelMat);
       rib.name = `ReactorBulkheadRib_${idx}`;
@@ -1370,6 +1388,9 @@ export class CinemaSetsBuilder {
       strip.position.set(0.55, 0.16, rz + 0.14);
       group.add(strip);
       this.animatedRings.push(strip);
+      if (idx >= 2) {
+        deepBulkheadRibs.push({ rib, strip });
+      }
     });
 
     // Flanking Floor-to-Ceiling Compute Server Blade Monoliths (Instanced)
@@ -1560,6 +1581,8 @@ export class CinemaSetsBuilder {
       plasmaMesh: plasmaCol,
       plasmaMat: plasmaColMat,
       airlockTrimMat,
+      floorBusbarGroup,
+      deepBulkheadRibs,
     };
 
     this.addLightShafts(group, 4, 0xf97316, [
@@ -1848,6 +1871,12 @@ export class CinemaSetsBuilder {
     const finVeilGeo = this.trackGeo(new THREE.PlaneGeometry(1.05, 3.2));
     const shardGeo = this.trackGeo(new THREE.OctahedronGeometry(0.065, 0));
     const duskTowerGeo = this.trackGeo(new THREE.CylinderGeometry(0.42, 0.54, 7.4, 8));
+    const sharedFinAccentGeo = this.trackGeo(new THREE.BoxGeometry(0.018, 1.42, 0.03));
+    const sharedButtressGeo = this.trackGeo(new THREE.BoxGeometry(0.44, 3.6, 0.52));
+    const sharedButtressTrimGeo = this.trackGeo(new THREE.BoxGeometry(0.04, 3.2, 0.05));
+    const sharedButtressBandGeo = this.trackGeo(new THREE.BoxGeometry(0.48, 0.06, 0.56));
+    const sharedButtressCapGeo = this.trackGeo(new THREE.BoxGeometry(0.52, 0.08, 0.60));
+    const sharedGodRayGeo = this.trackGeo(new THREE.PlaneGeometry(5.2, 8.6));
 
     const portalDefs = [
       { ax: 1.35, ay: 0, az: 5.10, bx: 0.85, by: 0, bz: -17.60, accent: 0xdba052, midSp: 0.12 },
@@ -2013,10 +2042,7 @@ export class CinemaSetsBuilder {
           fin.position.set(side * 2.02, 0.78, 0.45);
           subArch.add(fin);
 
-          const finAccent = new THREE.Mesh(
-            this.trackGeo(new THREE.BoxGeometry(0.018, 1.42, 0.03)),
-            glowMat
-          );
+          const finAccent = new THREE.Mesh(sharedFinAccentGeo, glowMat);
           finAccent.position.set(side * 1.99, 0.78, 0.56);
           subArch.add(finAccent);
 
@@ -2084,10 +2110,6 @@ export class CinemaSetsBuilder {
         });
       }
 
-      const buttressGeo = this.trackGeo(new THREE.BoxGeometry(0.44, 3.6, 0.52));
-      const buttressTrimGeo = this.trackGeo(new THREE.BoxGeometry(0.04, 3.2, 0.05));
-      const buttressBandGeo = this.trackGeo(new THREE.BoxGeometry(0.48, 0.06, 0.56));
-      const buttressCapGeo = this.trackGeo(new THREE.BoxGeometry(0.52, 0.08, 0.60));
       // On Act 4->5 Alpine Pass (idx === 3), stage buttresses strictly past FarAlpineRidge_Distant (Z = -69.6 -> u >= 0.80)
       const buttressFracs = idx === 3 ? ([0.80, 0.90] as const) : ([0.34, 0.50, 0.68] as const);
       for (const u of buttressFracs) {
@@ -2095,25 +2117,25 @@ export class CinemaSetsBuilder {
         const byBase = THREE.MathUtils.lerp(def.ay, def.by, u);
         const bzBase = THREE.MathUtils.lerp(def.az, def.bz, u);
         for (const side of [-1, 1] as const) {
-          const buttress = new THREE.Mesh(buttressGeo, obsidianMat);
+          const buttress = new THREE.Mesh(sharedButtressGeo, obsidianMat);
           buttress.name = `SkybridgeFlankPier_${idx}_${Math.round(u * 100)}_${side > 0 ? 'R' : 'L'}`;
           buttress.position.set(bxBase + side * 4.15, byBase + 1.65, bzBase);
           buttress.rotation.y = spanYaw + side * -0.14;
           gate.add(buttress);
 
-          const trim = new THREE.Mesh(buttressTrimGeo, glowMat);
+          const trim = new THREE.Mesh(sharedButtressTrimGeo, glowMat);
           trim.position.set(bxBase + side * 3.92, byBase + 1.65, bzBase + 0.18);
           trim.rotation.y = spanYaw + side * -0.14;
           gate.add(trim);
 
           for (const bandY of [1.05, 2.65]) {
-            const band = new THREE.Mesh(buttressBandGeo, glowMat);
+            const band = new THREE.Mesh(sharedButtressBandGeo, glowMat);
             band.position.set(bxBase + side * 4.15, byBase + bandY, bzBase);
             band.rotation.y = spanYaw + side * -0.14;
             gate.add(band);
           }
 
-          const pierCap = new THREE.Mesh(buttressCapGeo, glowMat);
+          const pierCap = new THREE.Mesh(sharedButtressCapGeo, glowMat);
           pierCap.name = `SkybridgeFlankPierCap_${idx}_${Math.round(u * 100)}_${side > 0 ? 'R' : 'L'}`;
           pierCap.position.set(bxBase + side * 4.15, byBase + 3.48, bzBase);
           pierCap.rotation.y = spanYaw + side * -0.14;
@@ -2121,11 +2143,10 @@ export class CinemaSetsBuilder {
         }
       }
 
-      const godRayGeo = this.trackGeo(new THREE.PlaneGeometry(5.2, 8.6));
-      const rayLeft = new THREE.Mesh(godRayGeo, veilMat);
+      const rayLeft = new THREE.Mesh(sharedGodRayGeo, veilMat);
       rayLeft.position.set(midX - 1.4, midY + 2.3, midZ + 1.2);
       rayLeft.rotation.z = -0.36;
-      const rayRight = new THREE.Mesh(godRayGeo, veilMat);
+      const rayRight = new THREE.Mesh(sharedGodRayGeo, veilMat);
       rayRight.position.set(midX + 1.6, midY + 2.5, midZ - 2.4);
       rayRight.rotation.z = -0.28;
       gate.add(rayLeft, rayRight);
@@ -2170,19 +2191,12 @@ export class CinemaSetsBuilder {
       g.portalFrameMat.opacity = 0.72 * open1;
       if (Math.abs(open1 - g.lastOpen) > 1e-4) {
         g.lastOpen = open1;
-        const shiftByIdx: Record<number, number> = {
-          5: -0.14,
-          6: -0.24,
-          7: -0.30,
-          8: 0.28,
-          9: 0.16,
-        };
-        for (const [idxStr, deltaRad] of Object.entries(shiftByIdx)) {
-          const i = Number(idxStr);
+        const rMonolith = g.apseRadius + 0.34 * open1;
+        for (const [i, deltaRad] of CinemaSetsBuilder.ACT1_APSE_SHIFTS) {
           const baseAngle = g.baseAngles[i]!;
           const angle = baseAngle + deltaRad * open1;
-          const x = g.centerX + Math.sin(angle) * g.apseRadius;
-          const z = g.centerZ - Math.cos(angle) * g.apseRadius;
+          const x = g.centerX + Math.sin(angle) * rMonolith;
+          const z = g.centerZ - Math.cos(angle) * rMonolith;
           const yaw = -angle;
 
           d.position.set(x, g.floorY + 3.08, z);
@@ -2192,17 +2206,17 @@ export class CinemaSetsBuilder {
           g.monolithInst.setMatrixAt(i, d.matrix);
 
           d.position.set(
-            g.centerX + Math.sin(angle) * (g.apseRadius - 0.155),
+            g.centerX + Math.sin(angle) * (rMonolith - 0.155),
             g.floorY + 3.05,
-            g.centerZ - Math.cos(angle) * (g.apseRadius - 0.155)
+            g.centerZ - Math.cos(angle) * (rMonolith - 0.155)
           );
           d.updateMatrix();
           g.trimInst.setMatrixAt(i, d.matrix);
 
           d.position.set(
-            g.centerX + Math.sin(angle) * (g.apseRadius - 0.24),
+            g.centerX + Math.sin(angle) * (rMonolith - 0.24),
             g.floorY - 0.005,
-            g.centerZ - Math.cos(angle) * (g.apseRadius - 0.24)
+            g.centerZ - Math.cos(angle) * (rMonolith - 0.24)
           );
           d.updateMatrix();
           g.washInst.setMatrixAt(i, d.matrix);
@@ -2277,16 +2291,18 @@ export class CinemaSetsBuilder {
       }
     }
 
-    // Act 3 -> 4: Theatrical Fly-Rig Keynote Backdrop Hoist clearing the Vomitory Tunnel
+    // Act 3 -> 4: Theatrical Fly-Rig Keynote Backdrop Hoist & Spotlight Cone Fade clearing the Vomitory Tunnel
     if (this.act3KeynoteGate) {
       const g = this.act3KeynoteGate;
       const open3 = this.computeDepartureGateOpen(2, scrollProgress, isReducedMotion);
       g.mesh.position.y = g.baseY + open3 * 3.8;
       g.mat.opacity = g.baseOpacity * (1 - open3);
       g.mesh.visible = open3 < 0.99;
+      g.spotlightConeMat.opacity = g.spotlightBaseOpacity * (1 - open3);
+      g.spotlightCones.visible = open3 < 0.98;
     }
 
-    // Act 5 -> 6: Reactor Deep Core Containment Hoist & Lower Manifold Retraction
+    // Act 5 -> 6: Reactor Deep Core Containment Hoist, Lower Manifold Retraction & Bulkhead Iris Expansion
     if (this.act5ReactorGate) {
       const g = this.act5ReactorGate;
       const open5 = this.computeDepartureGateOpen(4, scrollProgress, isReducedMotion);
@@ -2295,29 +2311,80 @@ export class CinemaSetsBuilder {
       g.plasmaMat.opacity = 0.42 * (1 - open5);
       g.plasmaMesh.visible = open5 < 0.98;
       g.airlockTrimMat.opacity = 0.25 + open5 * 0.65;
+      g.floorBusbarGroup.position.y = -open5 * 0.14;
+      g.floorBusbarGroup.visible = open5 < 0.95;
+      const ribScale = 1 + open5 * 0.44;
+      const ribX = THREE.MathUtils.lerp(0.55, 0.37, open5);
+      for (const { rib, strip } of g.deepBulkheadRibs) {
+        rib.scale.setScalar(ribScale);
+        rib.position.x = ribX;
+        strip.scale.setScalar(ribScale);
+        strip.position.x = ribX;
+      }
     }
+  }
+
+  private getAct4SunriseVisibility(scrollProgress: number, isReducedMotion: boolean): number {
+    const { stIdx, w } = getCanonicalStationProgress(scrollProgress);
+    if (stIdx > 3) return 0.0;
+    if (stIdx === 3) {
+      return isReducedMotion
+        ? (w > 0.18 ? 0.0 : 1.0)
+        : 1.0 - THREE.MathUtils.smoothstep(w, 0.18, 0.72);
+    }
+    return 1.0;
   }
 
   private updateAct4SunriseFade(scrollProgress: number, isReducedMotion: boolean): void {
     if (!this.act4SunriseGate) return;
     const g = this.act4SunriseGate;
-    const { stIdx, w } = getCanonicalStationProgress(scrollProgress);
-    let visAlpha = 1.0;
-    if (stIdx > 3) {
-      visAlpha = 0.0;
-    } else if (stIdx === 3) {
-      visAlpha = isReducedMotion
-        ? (w > 0.18 ? 0.0 : 1.0)
-        : 1.0 - THREE.MathUtils.smoothstep(w, 0.18, 0.72);
-    }
+    const visAlpha = this.getAct4SunriseVisibility(scrollProgress, isReducedMotion);
     g.group.visible = visAlpha > 0.01;
     g.mistMesh.visible = visAlpha > 0.01;
     g.mistMat.opacity = g.mistBaseOpacity * visAlpha;
     for (const item of g.fadeItems) {
-      if (item.isAnimatedRing) {
+      if (item.isAnimatedRing && !isReducedMotion) {
         item.mat.opacity = item.mat.opacity * visAlpha;
       } else {
         item.mat.opacity = item.baseOpacity * visAlpha;
+      }
+    }
+  }
+
+  private updateLightShafts(elapsedTime: number, scrollProgress: number, isReducedMotion: boolean): void {
+    const open3 = this.computeDepartureGateOpen(2, scrollProgress, isReducedMotion);
+    const visAlpha4 = this.getAct4SunriseVisibility(scrollProgress, isReducedMotion);
+    const open5 = this.computeDepartureGateOpen(4, scrollProgress, isReducedMotion);
+
+    for (const shaft of this.lightShaftMeshes) {
+      const parentGroup = this.chapterGroups[shaft.actIdx];
+      if (parentGroup && !parentGroup.visible) continue;
+
+      let departureFade = 1.0;
+      if (shaft.actIdx === 2) {
+        departureFade = 1 - open3;
+        shaft.mesh.visible = open3 < 0.98;
+      } else if (shaft.actIdx === 3) {
+        departureFade = visAlpha4;
+        shaft.mesh.visible = visAlpha4 > 0.01;
+      } else if (shaft.actIdx === 4) {
+        departureFade = 1 - open5;
+        shaft.mesh.visible = open5 < 0.98;
+      }
+      if (!shaft.mesh.visible) continue;
+
+      const mat = shaft.mesh.material as THREE.MeshBasicMaterial;
+      if (isReducedMotion) {
+        shaft.mesh.rotation.z = shaft.baseRotZ;
+        if (mat && typeof mat.opacity === 'number') {
+          mat.opacity = shaft.baseOpacity * departureFade;
+        }
+      } else {
+        const wave = Math.sin(elapsedTime * 0.95 + shaft.phase);
+        shaft.mesh.rotation.z = shaft.baseRotZ + wave * 0.025;
+        if (mat && typeof mat.opacity === 'number') {
+          mat.opacity = shaft.baseOpacity * (0.86 + wave * 0.14) * departureFade;
+        }
       }
     }
   }
@@ -2370,15 +2437,28 @@ export class CinemaSetsBuilder {
 
     if (isReducedMotion) {
       this.updateAct4SunriseFade(scrollProgress, true);
+      this.updateLightShafts(elapsedTime, scrollProgress, true);
       return;
     }
 
-    for (const cloud of this.cloudSeaMeshes) {
-      cloud.mesh.position.x = cloud.baseX + Math.sin(elapsedTime * cloud.speed + cloud.phase) * 1.15;
+    if (this.chapterGroups[3]?.visible !== false) {
+      for (const cloud of this.cloudSeaMeshes) {
+        cloud.mesh.position.x = cloud.baseX + Math.sin(elapsedTime * cloud.speed + cloud.phase) * 1.15;
+      }
     }
 
     for (let i = 0; i < this.animatedRings.length; i++) {
       const ring = this.animatedRings[i]!;
+      let ancestor: THREE.Object3D | null = ring;
+      let isVisible = true;
+      while (ancestor) {
+        if (!ancestor.visible) {
+          isVisible = false;
+          break;
+        }
+        ancestor = ancestor.parent;
+      }
+      if (!isVisible) continue;
       const mat = ring.material as THREE.MeshBasicMaterial;
       if (mat && typeof mat.opacity === 'number') {
         mat.opacity = 0.72 + Math.sin(elapsedTime * 1.8 + i * 0.9) * 0.18;
@@ -2388,21 +2468,14 @@ export class CinemaSetsBuilder {
     // Apply Act 4 sunrise fade after animatedRings pulse so sunrise rings never pop back in during Act 4->5 transit
     this.updateAct4SunriseFade(scrollProgress, false);
 
-    for (const shaft of this.lightShaftMeshes) {
-      const mat = shaft.mesh.material as THREE.MeshBasicMaterial;
-      const wave = Math.sin(elapsedTime * 0.95 + shaft.phase);
-      shaft.mesh.rotation.z = shaft.baseRotZ + wave * 0.025;
-      if (mat && typeof mat.opacity === 'number') {
-        mat.opacity = shaft.baseOpacity * (0.86 + wave * 0.14);
-      }
-    }
+    this.updateLightShafts(elapsedTime, scrollProgress, false);
 
-    if (this.sunHaloMesh) {
+    if (this.sunHaloMesh && this.chapterGroups[3]?.visible !== false) {
       const haloScale = 1.0 + Math.sin(elapsedTime * 0.7) * 0.045;
       this.sunHaloMesh.scale.set(haloScale, haloScale, 1);
     }
 
-    if (this.spotlightPodsInst) {
+    if (this.spotlightPodsInst && this.chapterGroups[2]?.visible !== false) {
       const sweepPhase = Math.sin(elapsedTime * 1.1) * 0.08;
       const d = this.spotlightPodDummy;
       for (let i = 0; i < 7; i++) {

@@ -221,4 +221,60 @@ describe('CinemaSetsBuilder smooth inter-act portal opacity ramp & disposal', ()
 
     builder.dispose();
   });
+
+  it('restores Act 4 sunrise rings under isReducedMotion backward scroll, offsets Act 1 monoliths cleanly, fades Act 3 cones / Act 5 busbars, and clears Act 4 ridges for Skybridge arches', () => {
+    const builder = new CinemaSetsBuilder();
+    const { root, chapterGroups } = builder.buildChapterBackdrops();
+
+    // 1. Act 4 -> 5 -> 4 under isReducedMotion = true must restore ring opacity
+    const innerHalo = root.getObjectByName('AlpineSunriseInnerHaloRing') as THREE.Mesh;
+    const corona = root.getObjectByName('AlpineSunriseCoronaRing') as THREE.Mesh;
+    const innerMat = innerHalo.material as THREE.MeshBasicMaterial;
+    const coronaMat = corona.material as THREE.MeshBasicMaterial;
+    builder.update(0.5, true, 0.8); // past Act 4 -> opacity zeroes
+    expect(innerMat.opacity).toBe(0);
+    expect(coronaMat.opacity).toBe(0);
+    builder.update(0.5, true, 0.6); // return to Act 4
+    expect(innerMat.opacity).toBeGreaterThan(0.3);
+    expect(coronaMat.opacity).toBeGreaterThan(0.3);
+
+    // 2. Act 1 parting monolith blades offset radially (> 7.7m from apse center) at open1 = 1
+    builder.update(0.5, false, 0.14);
+    const apseMonoliths = root.getObjectByName('AtelierApseMonoliths') as THREE.InstancedMesh;
+    const m4 = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    apseMonoliths.getMatrixAt(5, m4);
+    pos.setFromMatrixPosition(m4);
+    expect(Math.hypot(pos.x - 0.42, pos.z - -0.1)).toBeGreaterThan(7.7);
+
+    // 3. Act 3 spotlight cones hide at open3 = 1; Act 5 busbars hide & deep ribs expand at open5 = 1
+    builder.update(0.5, false, 0.54);
+    const cones = root.getObjectByName('ArenaSpotlightCones') as THREE.InstancedMesh;
+    expect(cones.visible).toBe(false);
+
+    builder.update(0.5, false, 0.94);
+    const busbars = root.getObjectByName('ReactorFloorBusbars') as THREE.Group;
+    const deepRib = root.getObjectByName('ReactorBulkheadRib_3') as THREE.Mesh;
+    expect(busbars.visible).toBe(false);
+    expect(deepRib.scale.x).toBeGreaterThan(1.4);
+
+    // 4. Act 4 FarAlpineRidge meshes clear the full Skybridge arch envelope ([-2.6, +3.4] around bridge centerline)
+    const act4Group = chapterGroups[3]!;
+    root.updateMatrixWorld(true);
+    const archEnvelope = new THREE.Box3(
+      new THREE.Vector3(1.08 - 2.6, -1.4, -71.0),
+      new THREE.Vector3(1.08 + 2.6, 2.2, -55.8)
+    );
+    for (const ridgeName of [
+      'FarAlpineRidge_Near_L',
+      'FarAlpineRidge_Near_R',
+      'FarAlpineRidge_Distant_L',
+      'FarAlpineRidge_Distant_R',
+    ]) {
+      const ridge = act4Group.getObjectByName(ridgeName) as THREE.Mesh;
+      expect(meshTrianglesIntersectBox(ridge.geometry, ridge.matrixWorld, archEnvelope)).toBe(false);
+    }
+
+    builder.dispose();
+  });
 });

@@ -267,7 +267,7 @@ export const SpatialStageControlDock: React.FC<SpatialStageControlDockProps> = (
     <aside
       aria-label="3D Spatial Stage Control Dock"
       data-testid="spatial-stage-control-dock"
-      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:bottom-6 sm:right-10 z-40 flex items-center gap-0.5 min-[360px]:gap-1 sm:gap-2 p-1 sm:p-1.5 rounded-full bg-[#12100e]/88 border border-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_40px_rgba(0,0,0,0.75)] backdrop-blur-2xl max-w-[calc(100vw-0.75rem)] min-[360px]:max-w-[calc(100vw-1.25rem)]"
+      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:bottom-[max(1.5rem,env(safe-area-inset-bottom))] sm:right-[max(2.5rem,env(safe-area-inset-right))] z-40 flex items-center gap-0.5 min-[360px]:gap-1 sm:gap-2 p-1 sm:p-1.5 rounded-full bg-[#12100e]/88 border border-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_40px_rgba(0,0,0,0.75)] backdrop-blur-2xl max-w-[calc(100vw-0.75rem)] min-[360px]:max-w-[calc(100vw-1.25rem)]"
     >
       {/* Accessible Stage Metadata (Visually hidden to prevent duplicating bottom-left Whisper HUD) */}
       <div className="sr-only">

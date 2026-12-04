@@ -54,8 +54,8 @@ describe('M3 HUD Components (R1.1, R1.2, R1.5, R1.6, R1.7)', () => {
       expect(hud.className).toContain('max-lg:invisible');
       expect(hud.className).toContain('lg:max-w-md');
       expect(hud.className).toContain('bottom-[calc(76px+env(safe-area-inset-bottom))]');
-      expect(hud.className).toContain('sm:bottom-[92px]');
-      expect(hud.className).toContain('lg:bottom-8');
+      expect(hud.className).toContain('sm:bottom-[calc(92px+env(safe-area-inset-bottom))]');
+      expect(hud.className).toContain('lg:bottom-[max(2rem,env(safe-area-inset-bottom))]');
       expect(hud.className.split(/\s+/)).not.toContain('sm:bottom-8');
 
       const pillGroup = screen.getByRole('group', { name: '3D Scene Sub-Target Switcher' });
@@ -919,7 +919,7 @@ describe('M3 HUD Components (R1.1, R1.2, R1.5, R1.6, R1.7)', () => {
 
       const dock = screen.getByTestId('spatial-stage-control-dock');
       expect(dock.className).toContain('bottom-[max(0.75rem,env(safe-area-inset-bottom))]');
-      expect(dock.className).toContain('sm:bottom-6');
+      expect(dock.className).toContain('sm:bottom-[max(1.5rem,env(safe-area-inset-bottom))]');
       expect(dock.className).toContain('max-w-[calc(100vw-0.75rem)]');
       expect(dock.className).toContain('min-[360px]:gap-1');
 
@@ -1449,6 +1449,160 @@ describe('M3 HUD Components (R1.1, R1.2, R1.5, R1.6, R1.7)', () => {
       expect(motionRemoveSpy).toHaveBeenCalledTimes(1);
       expect(pointerListeners.size).toBe(0);
       expect(motionListeners.size).toBe(0);
+    });
+  });
+
+  describe('Wave 5A+5B Hardening (Timeline Clamping, ARIA States, Zod & Clipboard Honest Error)', () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+
+    afterEach(() => {
+      Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true });
+    });
+
+    it('clamps DiegeticHotspotLayer pins below cinema-timeline-hud on short viewports and >=1280px Whisper closed (§5.4)', () => {
+      Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 640, configurable: true });
+
+      const timelineEl = document.createElement('section');
+      timelineEl.setAttribute('data-testid', 'cinema-timeline-hud');
+      timelineEl.getBoundingClientRect = () =>
+        ({ left: 200, right: 824, top: 66, bottom: 100, width: 624, height: 34, x: 200, y: 66, toJSON: () => {} }) as DOMRect;
+      document.body.appendChild(timelineEl);
+
+      const whisperEl = document.createElement('aside');
+      whisperEl.setAttribute('data-testid', 'whisper-stage-hud');
+      whisperEl.getBoundingClientRect = () =>
+        ({ left: 40, right: 560, top: 440, bottom: 610, width: 520, height: 170, x: 40, y: 440, toJSON: () => {} }) as DOMRect;
+      document.body.appendChild(whisperEl);
+
+      try {
+        const mockController = {
+          getCamera: () => ({ aspect: 1024 / 640 }),
+          getProjectedHotspots: () => [
+            { id: 'strategy-table', actIndex: 0, label: 'High Pin', badge: '01', accentColor: '#d4b483', xPercent: 30, yPercent: 10, visible: true },
+            { id: 'optical-core', actIndex: 0, label: 'Whisper Clamped Pin', badge: '02', accentColor: '#e2c799', xPercent: 30, yPercent: 60, visible: true },
+          ],
+        } as unknown as Parameters<typeof DiegeticHotspotLayer>[0]['controller'];
+
+        const { rerender } = render(
+          <DiegeticHotspotLayer
+            activeSection="hero"
+            activeSubTargetId={null}
+            isSheetOpen={false}
+            controller={mockController}
+            onSelectSubTarget={vi.fn()}
+          />
+        );
+
+        const highPin = screen.getByTestId('diegetic-hotspot-strategy-table');
+        const highCenterYPx = (parseFloat(highPin.style.top) / 100) * 640;
+        expect(highCenterYPx - 22).toBeGreaterThanOrEqual(100);
+
+        // >=1280px closed Whisper clamping (§5.4)
+        Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+        whisperEl.getBoundingClientRect = () =>
+          ({ left: 40, right: 560, top: 460, bottom: 768, width: 520, height: 308, x: 40, y: 460, toJSON: () => {} }) as DOMRect;
+        act(() => {
+          window.dispatchEvent(new Event('resize'));
+        });
+        const mock1280 = {
+          getCamera: () => ({ aspect: 1280 / 800 }),
+          getProjectedHotspots: mockController!.getProjectedHotspots,
+        } as unknown as Parameters<typeof DiegeticHotspotLayer>[0]['controller'];
+        rerender(
+          <DiegeticHotspotLayer
+            activeSection="hero"
+            activeSubTargetId={null}
+            isSheetOpen={false}
+            controller={mock1280}
+            onSelectSubTarget={vi.fn()}
+          />
+        );
+        const clampedPin1280 = screen.getByTestId('diegetic-hotspot-optical-core');
+        expect((parseFloat(clampedPin1280.style.top) / 100) * 800 + 22).toBeLessThanOrEqual(460 - 8);
+      } finally {
+        timelineEl.remove();
+        whisperEl.remove();
+      }
+    });
+
+    it('renders WhisperStageHUD corridor Arriving copy at w>=0.5, X icon on open, and honest clipboard rejection + ARIA states in Sheet', async () => {
+      const { rerender } = render(
+        <WhisperStageHUD
+          activeSection="contact"
+          scrollProgress={0.922}
+          activeSubTargetId={null}
+          isSheetOpen={true}
+          onSelectSubTarget={vi.fn()}
+          onToggleSheet={vi.fn()}
+          onClearFocus={vi.fn()}
+        />
+      );
+      expect(screen.getByTestId('whisper-corridor-status').textContent).toContain('Arriving at');
+      expect(screen.getByTestId('whisper-open-dossier-btn').textContent).toContain('Close Chapter Dossier');
+
+      rerender(
+        <WhisperStageHUD
+          activeSection="ai-solutions"
+          scrollProgress={0.895}
+          activeSubTargetId={null}
+          isSheetOpen={false}
+          onSelectSubTarget={vi.fn()}
+          onToggleSheet={vi.fn()}
+          onClearFocus={vi.fn()}
+        />
+      );
+      expect(screen.getByTestId('whisper-corridor-status').textContent).toContain('Approaching');
+
+      const origClipboardDesc = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+        configurable: true,
+      });
+
+      try {
+        render(
+          <SlideOverInspectionSheet
+            isOpen={true}
+            activeActIndex={5}
+            activeSubTargetId={null}
+            onClose={vi.fn()}
+            onSelectAct={vi.fn()}
+            onSelectSubTarget={vi.fn()}
+            onSelectCaseStudy={vi.fn()}
+            onInspectPressModal={vi.fn()}
+          />
+        );
+        const sheet = screen.getByTestId('slide-over-inspection-sheet');
+        expect(within(sheet).getByRole('button', { name: 'All Credentials' }).getAttribute('aria-pressed')).toBe('true');
+
+        await act(async () => {
+          fireEvent.click(within(sheet).getByRole('button', { name: 'Copy' }));
+          await Promise.resolve();
+        });
+        expect(within(sheet).queryByText('Copied')).toBeNull();
+        expect(within(sheet).getByText(/Clipboard unavailable/i)).toBeDefined();
+
+        // Submit valid form -> role="status" appears; clicking a lens resets submitted
+        fireEvent.change(within(sheet).getByPlaceholderText('Your Name / Organization'), { target: { value: 'Zach Tester' } });
+        fireEvent.change(within(sheet).getByPlaceholderText('Corporate Email'), { target: { value: 'zach@example.com' } });
+        fireEvent.change(within(sheet).getByPlaceholderText('Project scope or collaboration topic...'), { target: { value: 'Testing live status focus' } });
+        fireEvent.click(within(sheet).getByRole('button', { name: /transmit direct dispatch/i }));
+        expect(within(sheet).getByRole('status').textContent).toContain('Dispatch Prepared');
+
+        const act6Section = sheet.querySelector('[data-sheet-chapter="5"]') as HTMLElement;
+        fireEvent.click(within(act6Section).getByRole('button', { name: /crypto & quant/i }));
+        expect(within(sheet).queryByRole('status')).toBeNull();
+      } finally {
+        if (origClipboardDesc) {
+          Object.defineProperty(navigator, 'clipboard', origClipboardDesc);
+        } else {
+          delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+        }
+      }
     });
   });
 });

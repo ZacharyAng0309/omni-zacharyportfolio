@@ -298,6 +298,7 @@ export class Act5Frontier implements InteractiveAct {
       fCtx.fillRect(10, 10, 108, 108);
     }
     const fTex = new THREE.CanvasTexture(fCanvas);
+    this.frontierHoloTextures.push(fTex);
     const fMat = new THREE.MeshStandardMaterial({
       color: 0x111827,
       emissive: 0x6366f1,

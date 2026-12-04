@@ -31,10 +31,12 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
   onSelectSection,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const brandBtnRef = useRef<HTMLButtonElement>(null);
   const hamburgerBtnRef = useRef<HTMLButtonElement>(null);
   const mobileDialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasMobileMenuOpenRef = useRef(false);
+  const closedByDesktopResizeRef = useRef(false);
 
   const activeActAccent =
     WHISPER_ACTS.find((a) => a.sectionId === activeSection)?.accentColor ?? '#c8a97e';
@@ -132,6 +134,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
 
       const handleResize = () => {
         if (window.innerWidth >= 1024) {
+          closedByDesktopResizeRef.current = true;
           setIsMobileMenuOpen(false);
         }
       };
@@ -139,6 +142,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
         typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1024px)') : null;
       const handleMediaChange = (e: MediaQueryListEvent) => {
         if (e.matches || window.innerWidth >= 1024) {
+          closedByDesktopResizeRef.current = true;
           setIsMobileMenuOpen(false);
         }
       };
@@ -157,16 +161,28 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
 
     if (wasMobileMenuOpenRef.current) {
       wasMobileMenuOpenRef.current = false;
+      const closedByResize = closedByDesktopResizeRef.current;
+      closedByDesktopResizeRef.current = false;
       const prev = previousFocusRef.current;
+      const isVisible = (el: HTMLElement | null): el is HTMLElement => {
+        if (!el || !el.isConnected) return false;
+        if (typeof window === 'undefined') return true;
+        const style = window.getComputedStyle(el);
+        return style.display !== 'none' && style.visibility !== 'hidden';
+      };
       if (
         prev &&
         prev !== document.body &&
         typeof prev.focus === 'function' &&
-        document.body.contains(prev)
+        document.body.contains(prev) &&
+        isVisible(prev) &&
+        (!closedByResize || prev !== hamburgerBtnRef.current)
       ) {
         prev.focus();
-      } else {
-        hamburgerBtnRef.current?.focus();
+      } else if (!closedByResize && isVisible(hamburgerBtnRef.current)) {
+        hamburgerBtnRef.current.focus();
+      } else if (isVisible(brandBtnRef.current)) {
+        brandBtnRef.current.focus();
       }
     }
     return undefined;
@@ -186,7 +202,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
 
       <header
         data-peek-hide
-        className="fixed top-0 left-0 right-0 z-50 px-3 pt-1.5 sm:px-8 sm:pt-1.5 pointer-events-none"
+        className="fixed top-0 left-0 right-0 z-50 pt-[max(0.375rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:pl-[max(2rem,env(safe-area-inset-left))] sm:pr-[max(2rem,env(safe-area-inset-right))] pointer-events-none"
       >
         <nav
           role="navigation"
@@ -195,6 +211,7 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
         >
           {/* Brand / Monogram */}
           <button
+            ref={brandBtnRef}
             type="button"
             onClick={() => scrollTo('hero')}
             className="flex items-center gap-2 sm:gap-2.5 cursor-pointer group min-h-[38px] shrink-0 text-left rounded-full pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4F0EA]/80"
@@ -306,6 +323,19 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
             aria-label="Mobile Navigation"
           >
             <div className="flex flex-col space-y-1">
+              <div className="flex items-center justify-between px-2 pb-1.5 mb-1 border-b border-white/10">
+                <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#D6D0C4]">
+                  Navigation
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  aria-label="Close Navigation Drawer"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-[#D6D0C4] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
               {navItems.map((item) => {
                 const isActive = activeSection === item.id;
                 const actAccent =
@@ -342,13 +372,13 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
                 );
               })}
 
-              <div className="pt-2 mt-2 border-t border-white/10 flex items-center gap-2">
+              <div className="pt-2 mt-2 border-t border-white/10 flex items-stretch gap-2">
                 {onToggleAudio && (
                   <button
                     type="button"
                     aria-pressed={isAudioEnabled}
                     onClick={onToggleAudio}
-                    className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-full text-xs font-semibold bg-white/10 text-white hover:bg-white/20 transition-all cursor-pointer min-h-[44px]"
+                    className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold bg-white/10 text-white hover:bg-white/20 transition-all cursor-pointer min-h-[44px] whitespace-nowrap"
                   >
                     {isAudioEnabled ? (
                       <>
@@ -370,10 +400,10 @@ export const NavbarHUD: React.FC<NavbarHUDProps> = ({
                 <a
                   href="mailto:ziyang.ang02@gmail.com?subject=Strategic%20Inquiry%20-%20Ang%20Zi%20Yang%20(Zachary)"
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-full text-xs font-semibold bg-white text-black hover:bg-neutral-200 transition-all cursor-pointer shadow-md min-h-[44px]"
+                  className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs font-semibold bg-white text-black hover:bg-neutral-200 transition-all cursor-pointer shadow-md min-h-[44px] whitespace-nowrap"
                 >
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>Get in Touch (Email)</span>
+                  <Mail className="w-3.5 h-3.5 shrink-0" />
+                  <span>Email Zachary</span>
                 </a>
               </div>
             </div>

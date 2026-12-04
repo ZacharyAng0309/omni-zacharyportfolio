@@ -30,6 +30,11 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -56,7 +61,7 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
-          onClose();
+          onCloseRef.current();
           return;
         }
 
@@ -103,17 +108,23 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
         clearTimeout(timer);
         releaseScrollLock();
         window.removeEventListener('keydown', handleKeyDown, true);
+        const prev = previousFocusRef.current;
         if (
-          previousFocusRef.current &&
-          typeof previousFocusRef.current.focus === 'function' &&
-          document.body.contains(previousFocusRef.current) &&
-          !previousFocusRef.current.closest('[inert]')
+          prev &&
+          typeof prev.focus === 'function' &&
+          document.body.contains(prev) &&
+          !prev.hasAttribute('disabled') &&
+          prev.getAttribute('aria-disabled') !== 'true' &&
+          !prev.closest('[inert], [aria-hidden="true"]')
         ) {
-          previousFocusRef.current.focus();
+          const style = typeof window !== 'undefined' ? window.getComputedStyle(prev) : null;
+          if (!style || (style.display !== 'none' && style.visibility !== 'hidden')) {
+            prev.focus();
+          }
         }
       };
     }
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -144,6 +155,7 @@ export const ModalInspectionDrawer: React.FC<ModalInspectionDrawerProps> = ({
           </div>
           <button
             ref={closeBtnRef}
+            type="button"
             onClick={onClose}
             aria-label="Close modal"
             className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer flex-shrink-0"

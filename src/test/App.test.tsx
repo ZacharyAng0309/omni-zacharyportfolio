@@ -143,9 +143,14 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
     }
   });
 
-  it('renders warm editorial SlideOverInspectionSheet header, dispatches handshake_wave on submit, and cleans up timers on unmount', () => {
+  it('renders warm editorial SlideOverInspectionSheet header, dispatches handshake_wave on submit, and cleans up timers on unmount', async () => {
     vi.useFakeTimers();
     const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const origClipboardDesc = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    });
     const dispatchedActions: string[] = [];
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ action?: string }>).detail;
@@ -165,8 +170,9 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
 
     // Copy email & submit dispatch form
     const copyBtn = within(sheet).getByRole('button', { name: /copy/i });
-    act(() => {
+    await act(async () => {
       fireEvent.click(copyBtn);
+      await Promise.resolve();
     });
     expect(within(sheet).getByText('Copied')).toBeDefined();
 
@@ -201,8 +207,9 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
     expect((within(sheet).getByPlaceholderText('Project scope or collaboration topic...') as HTMLTextAreaElement).value).toBe('');
 
     // Re-trigger Copy email timer right before unmount to verify active timeout cleanup
-    act(() => {
+    await act(async () => {
       fireEvent.click(within(sheet).getByRole('button', { name: /copy/i }));
+      await Promise.resolve();
     });
     const callsBeforeUnmount = clearTimeoutSpy.mock.calls.length;
     unmount();
@@ -210,6 +217,11 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
 
     window.removeEventListener('portfolio:scene_action', listener);
     clearTimeoutSpy.mockRestore();
+    if (origClipboardDesc) {
+      Object.defineProperty(navigator, 'clipboard', origClipboardDesc);
+    } else {
+      delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
     vi.useRealTimers();
   });
 
@@ -313,12 +325,12 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
 
       const sheet = screen.getByTestId('slide-over-inspection-sheet');
       const timelineHud = screen.getByTestId('cinema-timeline-hud');
-      expect(timelineHud.className).toContain('top-[66px]');
+      expect(timelineHud.className).toContain('top-[calc(66px+env(safe-area-inset-top))]');
       expect(sheet.className).toContain('overflow-clip');
-      expect(sheet.className).toContain('top-[122px]');
+      expect(sheet.className).toContain('top-[calc(122px+env(safe-area-inset-top))]');
       expect(sheet.className).toContain('bottom-[calc(74px+env(safe-area-inset-bottom))]');
-      expect(sheet.className).toContain('sm:top-[132px]');
-      expect(sheet.className).toContain('sm:bottom-[92px]');
+      expect(sheet.className).toContain('sm:top-[calc(132px+env(safe-area-inset-top))]');
+      expect(sheet.className).toContain('sm:bottom-[calc(92px+env(safe-area-inset-bottom))]');
       expect(sheet.hasAttribute('data-peek-sheet')).toBe(true);
 
       const scroller = sheet.querySelector('.overflow-y-auto') as HTMLElement;
@@ -1039,6 +1051,60 @@ describe('App Component Integration & Modal Raycasting Triggers', () => {
       expect(screen.getByTestId('sheet-tab-act-3').getAttribute('aria-pressed')).toBe('false');
     } finally {
       window.scrollTo = origScrollTo;
+      if (origScrollHeightDesc) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeightDesc);
+      if (origInnerHeightDesc) Object.defineProperty(window, 'innerHeight', origInnerHeightDesc);
+      if (origScrollYDesc) Object.defineProperty(window, 'scrollY', origScrollYDesc);
+    }
+  });
+
+  it('provides WCAG h1 and Skip Link and avoids double audio on Act 06 Initiate Dispatch', () => {
+    const triggerSceneActionSpy = vi.fn();
+    const selectSubTargetSpy = vi.fn();
+    activeMockController = {
+      triggerSceneAction: triggerSceneActionSpy,
+      selectSubTarget: selectSubTargetSpy,
+      getActiveSubTarget: () => null,
+      clearSubTargetFocus: vi.fn(),
+      updateScroll: vi.fn(),
+      setReducedMotion: vi.fn(),
+      setSheetOpen: vi.fn(),
+      isEngineExplodedState: () => false,
+      isFrontierStrataExplodedState: () => false,
+      toggleAudio: () => true,
+      isAudioEnabled: () => false,
+      getCameraFov: () => 46,
+      getCompanionActionState: () => 'idle',
+      getProjectedHotspots: () => [],
+    } as unknown as MockPortfolioEngine;
+
+    const origScrollHeightDesc = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    const origInnerHeightDesc = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const origScrollYDesc = Object.getOwnPropertyDescriptor(window, 'scrollY');
+    try {
+      Object.defineProperty(document.documentElement, 'scrollHeight', { value: 4800, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+      Object.defineProperty(window, 'scrollY', { value: 4000, configurable: true });
+
+      render(<App />);
+      const skipLink = screen.getByRole('link', { name: /skip to active chapter narrative/i });
+      expect(skipLink.getAttribute('href')).toBe('#whisper-narrative');
+      const h1 = screen.getByRole('heading', { level: 1 });
+      expect(h1.textContent).toContain('Zachary');
+
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      act(() => {
+        fireEvent.click(screen.getByTestId('trigger-3d-gesture-btn'));
+      });
+
+      expect(triggerSceneActionSpy).toHaveBeenCalledWith('cosmic_pulse', { section: 'contact' });
+      expect(selectSubTargetSpy).toHaveBeenCalledWith(5, 'direct-dispatch', {
+        emitCallback: false,
+        silent: true,
+      });
+    } finally {
+      activeMockController = null;
       if (origScrollHeightDesc) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeightDesc);
       if (origInnerHeightDesc) Object.defineProperty(window, 'innerHeight', origInnerHeightDesc);
       if (origScrollYDesc) Object.defineProperty(window, 'scrollY', origScrollYDesc);

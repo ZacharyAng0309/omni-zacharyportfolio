@@ -133,7 +133,8 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
   const [hudBounds, setHudBounds] = useState<{
     whisper: HudRect | null;
     dock: HudRect | null;
-  }>({ whisper: null, dock: null });
+    timeline: HudRect | null;
+  }>({ whisper: null, dock: null, timeline: null });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -150,11 +151,16 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
     const syncHudBounds = () => {
       const nextWhisper = toHudRect(document.querySelector('[data-testid="whisper-stage-hud"]'));
       const nextDock = toHudRect(document.querySelector('[data-testid="spatial-stage-control-dock"]'));
+      const nextTimeline = toHudRect(document.querySelector('[data-testid="cinema-timeline-hud"]'));
       setHudBounds((prev) => {
-        if (hudRectEqual(prev.whisper, nextWhisper) && hudRectEqual(prev.dock, nextDock)) {
+        if (
+          hudRectEqual(prev.whisper, nextWhisper) &&
+          hudRectEqual(prev.dock, nextDock) &&
+          hudRectEqual(prev.timeline, nextTimeline)
+        ) {
           return prev;
         }
-        return { whisper: nextWhisper, dock: nextDock };
+        return { whisper: nextWhisper, dock: nextDock, timeline: nextTimeline };
       });
     };
 
@@ -170,8 +176,10 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
       });
       const whisperEl = document.querySelector('[data-testid="whisper-stage-hud"]');
       const dockEl = document.querySelector('[data-testid="spatial-stage-control-dock"]');
+      const timelineEl = document.querySelector('[data-testid="cinema-timeline-hud"]');
       if (whisperEl) observer.observe(whisperEl);
       if (dockEl) observer.observe(dockEl);
+      if (timelineEl) observer.observe(timelineEl);
     }
 
     return () => {
@@ -260,13 +268,21 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
   const placedPins: Array<{ xPx: number; yPx: number }> = [];
   const preparedHotspots = hotspots.flatMap((hotspot, idx) => {
     if (!hotspot.visible) return [];
-    if (isSheetOpen && (isPortrait || hotspot.xPercent > sheetLeftPct - sheetCullBufferPct)) {
+    const safeOrigX = Number.isFinite(hotspot.xPercent) ? hotspot.xPercent : 50;
+    const safeOrigY = Number.isFinite(hotspot.yPercent) ? hotspot.yPercent : 40;
+    if (
+      isSheetOpen &&
+      viewport.width > 0 &&
+      (isPortrait ||
+        (Number.isFinite(hotspot.xPercent) &&
+          hotspot.xPercent > sheetLeftPct - sheetCullBufferPct))
+    ) {
       return [];
     }
 
     const isSelected = activeSubTargetId === hotspot.id;
     const pinNum = `0${idx + 1}`;
-    const pinCenterPx = (hotspot.xPercent / 100) * viewport.width;
+    const pinCenterPx = (safeOrigX / 100) * viewport.width;
     let { openLeft, sheetAwareMaxWidthPx } = computeLabelPlacement(
       hotspot.xPercent,
       viewport.width,
@@ -275,19 +291,27 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
       sheetLeftPx
     );
 
-    const clampedY = Math.max(14, hotspot.yPercent);
+    const timelineBottomPx =
+      hudBounds.timeline && hudBounds.timeline.height > 0 ? hudBounds.timeline.bottom : 0;
+    const minYPercent = Math.max(
+      14,
+      viewport.height > 0 && timelineBottomPx > 0
+        ? ((timelineBottomPx + 22 + 8) / viewport.height) * 100
+        : 14
+    );
+    const minYpx = (minYPercent / 100) * viewport.height;
+    const clampedY = Math.max(minYPercent, safeOrigY);
     const baseSafeY = isPortrait
       ? Math.min(clampedY, 54)
-      : hotspot.xPercent < 44
+      : safeOrigX < 44
         ? Math.min(clampedY, 62)
         : Math.min(clampedY, 74);
 
     let safeYPercent = baseSafeY;
-    let finalXPercent = hotspot.xPercent;
+    let finalXPercent = safeOrigX;
 
     if (viewport.width > 0 && viewport.height > 0) {
       const origMaxCenterYPx = (baseSafeY / 100) * viewport.height;
-      const minYpx = 0.14 * viewport.height;
       const whisperRect = hudBounds.whisper;
       const dockRect = hudBounds.dock;
       const getMaxCenterYPxForX = (candX: number): number => {
@@ -295,21 +319,26 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
         const candXPercent = (candX / viewport.width) * 100;
         const { openLeft: candOpenLeft, sheetAwareMaxWidthPx: candLabelMaxPx } =
           computeLabelPlacement(candXPercent, viewport.width, isSheetOpen, isPortrait, sheetLeftPx);
+        const checkLabel = isSheetOpen || isSelected;
+        const effLeft =
+          checkLabel && candOpenLeft ? candX - 18 - candLabelMaxPx : candX - 22;
+        const effRight =
+          checkLabel && !candOpenLeft ? candX + 18 + candLabelMaxPx : candX + 22;
         if (isWhisperVisible && whisperRect && whisperRect.width > 0 && whisperRect.height > 0) {
-          const effLeft =
-            isSheetOpen && candOpenLeft ? candX - 18 - candLabelMaxPx : candX - 22;
-          const effRight =
-            isSheetOpen && !candOpenLeft ? candX + 18 + candLabelMaxPx : candX + 22;
           const overlapsPin =
             candX + 22 > whisperRect.left - 8 && candX - 22 < whisperRect.right + 8;
           const overlapsLabel =
-            isSheetOpen && effRight > whisperRect.left - 8 && effLeft < whisperRect.right + 8;
+            checkLabel && effRight > whisperRect.left - 8 && effLeft < whisperRect.right + 8;
           if (overlapsPin || overlapsLabel) {
             limitY = Math.min(limitY, whisperRect.top - 22 - 8);
           }
         }
         if (dockRect && dockRect.width > 0 && dockRect.height > 0) {
-          if (candX + 22 > dockRect.left - 8 && candX - 22 < dockRect.right + 8) {
+          const overlapsDockPin =
+            candX + 22 > dockRect.left - 8 && candX - 22 < dockRect.right + 8;
+          const overlapsDockLabel =
+            checkLabel && effRight > dockRect.left - 8 && effLeft < dockRect.right + 8;
+          if (overlapsDockPin || overlapsDockLabel) {
             limitY = Math.min(limitY, dockRect.top - 22 - 8);
           }
         }
@@ -374,7 +403,7 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
           openLeft = recomputed.openLeft;
           sheetAwareMaxWidthPx = recomputed.sheetAwareMaxWidthPx;
         }
-        safeYPercent = yPx <= minYpx + 0.01 ? 14 : Math.max(14, (yPx / viewport.height) * 100);
+        safeYPercent = yPx <= minYpx + 0.01 ? minYPercent : Math.max(minYPercent, (yPx / viewport.height) * 100);
       }
       placedPins.push({ xPx, yPx });
     }
@@ -394,6 +423,7 @@ export const DiegeticHotspotLayer: React.FC<DiegeticHotspotLayerProps> = ({
 
   return (
     <div
+      role="region"
       aria-label="Diegetic 3D Spatial Target Reticles"
       data-testid="diegetic-hotspot-layer"
       data-peek-hide

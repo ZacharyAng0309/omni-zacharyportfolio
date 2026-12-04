@@ -31,6 +31,7 @@ export const MagneticCursor: React.FC<MagneticCursorProps> = ({
   const ringVelocity = useRef({ x: 0, y: 0 });
   const rafId = useRef<number | null>(null);
   const isVisibleRef = useRef<boolean>(false);
+  const hasPointerPosRef = useRef<boolean>(false);
   const isHoveringRef = useRef<boolean>(false);
   const cursorTextRef = useRef<string>('');
   const lastHoveredTargetRef = useRef<EventTarget | null>(null);
@@ -164,6 +165,7 @@ export const MagneticCursor: React.FC<MagneticCursorProps> = ({
     };
 
     const onMouseMove = (e: MouseEvent) => {
+      hasPointerPosRef.current = true;
       mousePos.current.x = e.clientX;
       mousePos.current.y = e.clientY;
 
@@ -192,7 +194,12 @@ export const MagneticCursor: React.FC<MagneticCursorProps> = ({
     };
 
     const onMouseEnter = () => {
+      if (!hasPointerPosRef.current) return;
       if (!isVisibleRef.current) {
+        ringPos.current.x = mousePos.current.x;
+        ringPos.current.y = mousePos.current.y;
+        ringVelocity.current.x = 0;
+        ringVelocity.current.y = 0;
         isVisibleRef.current = true;
         setIsVisible(true);
       }

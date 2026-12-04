@@ -91,6 +91,7 @@ export const PressModal: React.FC<PressModalProps> = ({ isOpen, onClose }) => {
             <ExternalLink className="w-3.5 h-3.5 text-[#c8a97e]" />
           </a>
           <button
+            type="button"
             onClick={onClose}
             className="px-5 py-2 rounded-full text-xs font-semibold bg-[#F4F0EA] text-[#14110f] hover:bg-white transition-colors cursor-pointer"
           >

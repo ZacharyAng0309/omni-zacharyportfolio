@@ -97,6 +97,7 @@ export class StylizedCharacterRig {
   private activePosture: PostureType = 'idle';
   private walkTime: number = 0;
   private waveTime: number = 0;
+  private idleAnimTime: number = 0;
   private isLocomoting: boolean = false;
 
   private targets = {
@@ -619,7 +620,9 @@ export class StylizedCharacterRig {
       return;
     }
 
-    const t = performance.now() * 0.001;
+    const clampedDelta = Number.isFinite(delta) ? Math.min(Math.max(delta, 0), 0.1) : 0.016;
+    this.idleAnimTime += clampedDelta;
+    const t = this.idleAnimTime;
 
     // 1. Natural Breathing Stance
     const breath = this.activePosture === 'seated' ? 0 : Math.sin(t * 2.2) * 0.012;
@@ -682,7 +685,7 @@ export class StylizedCharacterRig {
       this.waveTime += delta * 6.0;
       this.rightWrist.rotation.z = Math.sin(this.waveTime) * 0.35;
     } else {
-      this.rightWrist.rotation.z *= 0.9;
+      this.rightWrist.rotation.z *= Math.exp(-6.0 * clampedDelta);
     }
   }
 

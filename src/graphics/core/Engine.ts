@@ -6,6 +6,8 @@ export interface EngineOptions {
   container: HTMLElement;
   width?: number;
   height?: number;
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
 }
 
 /**
@@ -101,11 +103,18 @@ export class Engine {
   private width: number;
   private height: number;
   private isDisposed: boolean = false;
+  private contextLost: boolean = false;
+  private onContextLostCallback?: () => void;
+  private onContextRestoredCallback?: () => void;
+  private contextLostHandler: (e: Event) => void;
+  private contextRestoredHandler: () => void;
 
   constructor(options: EngineOptions) {
     this.container = options.container;
     this.width = options.width || options.container.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 800);
     this.height = options.height || options.container.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 600);
+    this.onContextLostCallback = options.onContextLost;
+    this.onContextRestoredCallback = options.onContextRestored;
 
     this.detectGraphicsBackend();
 
@@ -126,6 +135,19 @@ export class Engine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
+    this.contextLostHandler = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.onContextLostCallback?.();
+    };
+    this.contextRestoredHandler = () => {
+      if (this.isDisposed) return;
+      this.contextLost = false;
+      this.onContextRestoredCallback?.();
+    };
+    this.renderer.domElement.addEventListener?.('webglcontextlost', this.contextLostHandler);
+    this.renderer.domElement.addEventListener?.('webglcontextrestored', this.contextRestoredHandler);
+
     this.container.appendChild(this.renderer.domElement);
   }
 
@@ -144,6 +166,10 @@ export class Engine {
 
   public isWebGPUSupported(): boolean {
     return this.webgpuSupported;
+  }
+
+  public isContextLost(): boolean {
+    return this.contextLost;
   }
 
   public getRenderer(): THREE.WebGLRenderer {
@@ -172,13 +198,17 @@ export class Engine {
   }
 
   public render(scene: THREE.Scene, camera: THREE.Camera): void {
-    if (this.isDisposed) return;
+    if (this.isDisposed || this.contextLost) return;
     this.renderer.render(scene, camera);
   }
 
   public dispose(scene?: THREE.Scene): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
+    this.renderer.domElement.removeEventListener?.('webglcontextlost', this.contextLostHandler);
+    this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.contextRestoredHandler);
+    this.onContextLostCallback = undefined;
+    this.onContextRestoredCallback = undefined;
 
     if (scene) {
       disposeVRAM(scene, this.renderer);

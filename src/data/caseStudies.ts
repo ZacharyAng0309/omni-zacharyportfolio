@@ -87,7 +87,7 @@ export const CASE_STUDIES: readonly CaseStudy[] = [
     category: 'Enterprise Fintech',
     role: 'Business Analyst & Solution Co-Designer',
     featuredAward: 'Zero-Defect Banking UAT Release Paradigm — Soft Space',
-    accentColor: '#0284c7',
+    accentColor: '#38bdf8',
     impactMetrics: [
       '0 blocker bugs during mandatory external commercial bank audit and security review',
       '99.999% payment transaction availability maintained across live banking production',
@@ -160,7 +160,7 @@ export const CASE_STUDIES: readonly CaseStudy[] = [
     category: 'Agentic Systems',
     role: 'Lead Architect & Systems Designer',
     featuredAward: 'Autonomous Multi-Modal Engineering Framework',
-    accentColor: '#8b5cf6',
+    accentColor: '#a78bfa',
     impactMetrics: [
       '100% deterministic multi-agent execution across 9 sequential lifecycle stages (Research to Media)',
       'Zero-defect 3D WebGL / WebGPU governance audit pipeline with 14 inviolable engine invariants',

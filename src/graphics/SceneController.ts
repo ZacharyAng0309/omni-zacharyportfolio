@@ -250,6 +250,7 @@ export class SceneController {
   private lastCosmicPulseRealTime: number = 0;
   private virtualTime: number = 0;
   private isPointerDown: boolean = false;
+  private activePointerId: number | null = null;
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDragExceeded: boolean = false;
   private isSheetOpen: boolean = false;
@@ -260,7 +261,9 @@ export class SceneController {
   private hasScheduledPrefetch: boolean = false;
   private renderErrorCount: number = 0;
   private consecutiveRenderErrors: number = 0;
+  private renderLoopHalted: boolean = false;
   private static readonly MAX_LOGGED_RENDER_ERRORS = 5;
+  private static readonly MAX_CONSECUTIVE_RENDER_ERRORS = 30;
 
   // Material Collections for Cross-Fading
   private act1Materials: THREE.Material[] = [];
@@ -274,7 +277,7 @@ export class SceneController {
   private pointerMoveHandler: ((e: MouseEvent) => void) | null = null;
   private pointerDownHandler: ((e: MouseEvent) => void) | null = null;
   private pointerUpHandler: ((e: MouseEvent) => void) | null = null;
-  private pointerCancelHandler: (() => void) | null = null;
+  private pointerCancelHandler: ((e: Event) => void) | null = null;
   private windowBlurHandler: (() => void) | null = null;
   private sceneActionHandler: ((e: Event) => void) | null = null;
   private explodeStrataHandler: ((e: Event) => void) | null = null;
@@ -764,7 +767,21 @@ export class SceneController {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
     Math.min(dpr, 1.5);
 
-    this.engine = new Engine({ container, width, height });
+    this.animate = this.animate.bind(this);
+    this.engine = new Engine({
+      container,
+      width,
+      height,
+      onContextLost: () => {
+        this.engine.getRenderer().setAnimationLoop(null);
+      },
+      onContextRestored: () => {
+        if (this.isDisposed || this.renderLoopHalted) return;
+        this.consecutiveRenderErrors = 0;
+        this.bumpReducedMotionSettleFrames(40);
+        this.engine.getRenderer().setAnimationLoop(this.animate);
+      },
+    });
 
     // 3. Initialize CameraRig
     this.cameraRig = new CameraRig({ width, height });
@@ -898,7 +915,6 @@ export class SceneController {
     this.scene.updateMatrixWorld(true);
 
     // Start Unified Animation Loop
-    this.animate = this.animate.bind(this);
     this.engine.getRenderer().setAnimationLoop(this.animate);
   }
 
@@ -1097,6 +1113,7 @@ export class SceneController {
 
   private resetPointerState(): void {
     this.isPointerDown = false;
+    this.activePointerId = null;
     this.pointerDownPos = null;
     this.pointerDragExceeded = false;
     this.act1.onPointerUp();
@@ -1106,15 +1123,22 @@ export class SceneController {
     if (typeof window === 'undefined') return;
 
     this.pointerMoveHandler = (e: MouseEvent) => {
+      const pe = e as Partial<PointerEvent>;
       if (this.isPointerDown && this.pointerDownPos) {
-        if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
-          this.pointerDragExceeded = true;
-        }
-        if (this.pointerDragExceeded) {
-          if (this.scrollProgress <= 0.16 && !this.isSheetOpen) {
-            this.act1.onPointerMove(e.clientX, e.clientY);
-          } else {
-            this.act1.onPointerUp();
+        if (
+          this.activePointerId === null ||
+          typeof pe.pointerId !== 'number' ||
+          pe.pointerId === this.activePointerId
+        ) {
+          if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
+            this.pointerDragExceeded = true;
+          }
+          if (this.pointerDragExceeded) {
+            if (this.scrollProgress <= 0.16 && !this.isSheetOpen) {
+              this.act1.onPointerMove(e.clientX, e.clientY);
+            } else {
+              this.act1.onPointerUp();
+            }
           }
         }
       }
@@ -1123,8 +1147,14 @@ export class SceneController {
 
     this.pointerDownHandler = (e: MouseEvent) => {
       if (typeof e.button === 'number' && e.button !== 0) return;
+      const pe = e as Partial<PointerEvent>;
+      // Synthetic `new PointerEvent()` defaults `isPrimary` to `false` with `pointerType === ''`;
+      // only ignore non-primary hardware touch contacts before activePointerId locks the primary pointer.
+      if (pe.pointerType === 'touch' && pe.isPrimary === false) return;
+      if (this.activePointerId !== null) return;
       if (!this.isPointerEventOnStage(e)) return;
       this.isPointerDown = true;
+      this.activePointerId = typeof pe.pointerId === 'number' ? pe.pointerId : 0;
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.pointerDragExceeded = false;
       if (this.scrollProgress <= 0.16 && !this.isSheetOpen) {
@@ -1133,6 +1163,14 @@ export class SceneController {
     };
 
     this.pointerUpHandler = (e: MouseEvent) => {
+      const pe = e as Partial<PointerEvent>;
+      if (
+        this.activePointerId !== null &&
+        typeof pe.pointerId === 'number' &&
+        pe.pointerId !== this.activePointerId
+      ) {
+        return;
+      }
       const wasPointerDown = this.isPointerDown;
       const downPos = this.pointerDownPos;
       const dragExceeded = this.pointerDragExceeded;
@@ -1147,7 +1185,15 @@ export class SceneController {
       }
     };
 
-    this.pointerCancelHandler = () => {
+    this.pointerCancelHandler = (e: Event) => {
+      const pe = e as Partial<PointerEvent>;
+      if (
+        this.activePointerId !== null &&
+        typeof pe.pointerId === 'number' &&
+        pe.pointerId !== this.activePointerId
+      ) {
+        return;
+      }
       this.resetPointerState();
     };
 
@@ -1285,7 +1331,7 @@ export class SceneController {
   public selectSubTarget(
     actIndex: number,
     subTargetId: string | null,
-    options?: { emitCallback?: boolean }
+    options?: { emitCallback?: boolean; silent?: boolean }
   ): void {
     if (this.isDisposed) return;
     this.bumpReducedMotionSettleFrames(40);
@@ -1345,7 +1391,7 @@ export class SceneController {
     } else if (actIndex === 5) {
       if (subTargetId === 'direct-dispatch') {
         this.particleLattice.setAct6EclipseTheme(0x5eead4);
-        this.triggerSceneAction('handshake_wave');
+        this.triggerSceneAction('handshake_wave', { silent: options?.silent });
       } else {
         const parsedHex = parseInt((cfg?.accentColor ?? '#06b6d4').replace('#', ''), 16);
         this.particleLattice.setAct6EclipseTheme(Number.isNaN(parsedHex) ? 0x06b6d4 : parsedHex);
@@ -1461,7 +1507,15 @@ export class SceneController {
     const results: ProjectedHotspot[] = [];
     for (const cfg of SceneController.DIORAMA_SUB_TARGETS) {
       if (cfg.actIndex !== targetAct) continue;
-      this.projectScratchVec.copy(cfg.worldAnchor).project(cam);
+      this.projectScratchVec.copy(cfg.worldAnchor);
+      if (cfg.id === 'strategy-table') {
+        this.projectScratchVec.y += this.act1.getExplodeFactor() * 0.32;
+      } else if (cfg.id === 'cloud-ai' && this.act3.isBadgeSurging()) {
+        this.projectScratchVec.y += 0.36;
+      } else if (cfg.id === 'global-wins' && this.act3.isBadgeSurging()) {
+        this.projectScratchVec.y += 0.26;
+      }
+      this.projectScratchVec.project(cam);
       const isInFront = this.projectScratchVec.z >= -1.0 && this.projectScratchVec.z <= 1.0;
       const rawX = (this.projectScratchVec.x * 0.5 + 0.5) * 100;
       const rawY = (-this.projectScratchVec.y * 0.5 + 0.5) * 100;
@@ -1578,6 +1632,8 @@ export class SceneController {
   public getBackend(): GraphicsBackend { return this.engine.getBackend(); }
   public isWebGPUSupported(): boolean { return this.engine.isWebGPUSupported(); }
   public getRenderErrorCount(): number { return this.renderErrorCount; }
+  public isRenderLoopHalted(): boolean { return this.renderLoopHalted; }
+  public isContextLost(): boolean { return this.engine.isContextLost(); }
 
   public isAudioEnabled(): boolean { return this.soundEngine.isAudioEnabled(); }
   public toggleAudio(): boolean { return this.soundEngine.toggleAudio(); }
@@ -1699,6 +1755,7 @@ export class SceneController {
       color?: string;
       preserveVolume?: boolean;
       immediate?: boolean;
+      silent?: boolean;
       subTargetId?: string;
       targetPos?: { x: number; y: number; z: number };
       [key: string]: unknown;
@@ -1784,7 +1841,9 @@ export class SceneController {
         this.explicitIntroUntil = 0;
         this.usherTargetUntil = 0;
         this.handshakeWaveUntil = this.virtualTime + 2.0;
-        this.soundEngine.playTransitionSweep();
+        if (!options?.silent) {
+          this.soundEngine.playTransitionSweep();
+        }
         break;
       }
       case 'tome_inspect':
@@ -2490,7 +2549,9 @@ export class SceneController {
     }
 
     if (this.gltfAvatarModel) {
-      this.avatarRig.remove(this.gltfAvatarModel);
+      const prevAvatar = this.gltfAvatarModel;
+      this.avatarRig.remove(prevAvatar);
+      disposeVRAM(prevAvatar);
     }
 
     model.name = 'GLTFRealisticAvatar';
@@ -2937,7 +2998,9 @@ export class SceneController {
     this.companionMorphMeshes = [];
 
     if (this.companionModel) {
-      this.avatarRig.remove(this.companionModel);
+      const prevCompanion = this.companionModel;
+      this.avatarRig.remove(prevCompanion);
+      disposeVRAM(prevCompanion);
     }
 
     const model = gltfOrScene.scene;
@@ -3230,8 +3293,8 @@ export class SceneController {
       (stIdx === 5 && !isWalking && this.virtualTime < this.act6ArrivalGreetUntil);
     const isExplicitUsher = this.virtualTime < this.usherTargetUntil;
     const isPresenting =
-      this.act1.isEngineExplodedState() ||
-      this.act5.isStrataExplodedState() ||
+      (stIdx === 0 && this.act1.isEngineExplodedState()) ||
+      (stIdx === 4 && this.act5.isStrataExplodedState()) ||
       (this.currentPoseAction !== 'neutral' && act1PoseAllowed) ||
       tomeInspectActive ||
       badgeSurgeActive ||
@@ -3503,10 +3566,17 @@ export class SceneController {
         err
       );
     }
+    if (this.consecutiveRenderErrors >= SceneController.MAX_CONSECUTIVE_RENDER_ERRORS && !this.renderLoopHalted) {
+      this.renderLoopHalted = true;
+      this.engine.getRenderer().setAnimationLoop(null);
+      console.warn(
+        `[SceneController] Render loop halted after ${this.consecutiveRenderErrors} consecutive errors.`
+      );
+    }
   }
 
   private animate(): void {
-    if (this.isDisposed) return;
+    if (this.isDisposed || this.renderLoopHalted || this.engine.isContextLost()) return;
     if (this.isReducedMotion) {
       if (this.reducedMotionFramesRemaining <= 0) {
         return;
@@ -4242,6 +4312,7 @@ export class SceneController {
     }
     this.prefetchTimerIds = [];
     this.isPointerDown = false;
+    this.activePointerId = null;
     this.pointerDownPos = null;
     this.pointerDragExceeded = false;
     this.clearHoverCursor();

@@ -100,9 +100,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-0"
-      style={{ width: '100vw', height: '100vh', overflow: 'hidden' }}
-      aria-label="3D WebGL Scene backdrop."
+      className="fixed inset-0 z-0 overflow-hidden"
+      aria-hidden="true"
     />
   );
 };

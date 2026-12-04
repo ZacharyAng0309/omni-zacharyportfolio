@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { NavbarHUD } from '../components/NavbarHUD';
 import { SlideOverInspectionSheet } from '../components/SlideOverInspectionSheet';
 import { ModalInspectionDrawer } from '../components/ModalInspectionDrawer';
@@ -114,7 +114,7 @@ describe('NavbarHUD Component', () => {
     expect(drawer).toBeDefined();
 
     // Mobile email link must be routed to ziyang.ang02@gmail.com
-    const mobileEmailLink = screen.getByText('Get in Touch (Email)').closest('a');
+    const mobileEmailLink = screen.getByText('Email Zachary').closest('a');
     expect(mobileEmailLink).not.toBeNull();
     expect(mobileEmailLink?.getAttribute('href')).toContain('mailto:ziyang.ang02@gmail.com');
 
@@ -346,6 +346,30 @@ describe('NavbarHUD Component', () => {
       // Closing the last lock owner restores the original overflow ('auto')
       unmountModal();
       expect(document.body.style.overflow).toBe('auto');
+    });
+
+    it('includes internal Close button inside Mobile Navigation dialog and falls back focus to brand button when widening >=1024px', () => {
+      Object.defineProperty(window, 'innerWidth', { value: 375, configurable: true });
+      render(
+        <NavbarHUD
+          activeSection="hero"
+          isReducedMotion={false}
+          onToggleReducedMotion={vi.fn()}
+        />
+      );
+
+      fireEvent.click(screen.getByLabelText('Open Navigation Menu'));
+      const drawer = screen.getByRole('dialog', { name: 'Mobile Navigation' });
+      const internalClose = within(drawer).getByLabelText('Close Navigation Drawer');
+      expect(internalClose).toBeDefined();
+
+      // Widening >=1024px moves focus onto visible brand button instead of lg:hidden hamburger
+      act(() => {
+        Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(screen.queryByRole('dialog', { name: 'Mobile Navigation' })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /zachary ang/i }));
     });
   });
 });

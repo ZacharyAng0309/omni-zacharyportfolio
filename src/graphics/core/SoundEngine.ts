@@ -49,10 +49,18 @@ export class SoundEngine {
   private chimeTimers: Set<ReturnType<typeof setTimeout>> = new Set();
   private padStopTimer: ReturnType<typeof setTimeout> | null = null;
   private lastHoverTickAtMs: number = -Infinity;
+  private contextStateChangeHandler: (() => void) | null = null;
+  private stateChangeContext: AudioContext | null = null;
 
   constructor() {
     // Attach one-time window unlock listeners to unlock AudioContext on first mobile/browser gesture
     this.attachUnlockListeners();
+  }
+
+  private isContextPaused(ctx: AudioContext | null = this.audioContext): boolean {
+    if (!ctx) return false;
+    const state = ctx.state as string;
+    return state === 'suspended' || state === 'interrupted';
   }
 
   private attachUnlockListeners(): void {
@@ -64,7 +72,7 @@ export class SoundEngine {
         // AudioContext not yet initialized; preserve listener for when audio is activated
         return;
       }
-      if (this.audioContext.state === 'suspended') {
+      if (this.isContextPaused(this.audioContext)) {
         this.audioContext.resume().then(() => {
           this.removeUnlockListeners();
         }).catch(() => {});
@@ -111,7 +119,19 @@ export class SoundEngine {
         // Graceful fallback for non-standard test runners
       }
     }
-    if (this.audioContext && this.audioContext.state === 'suspended') {
+    if (this.audioContext && this.stateChangeContext !== this.audioContext) {
+      if (this.stateChangeContext && this.contextStateChangeHandler) {
+        this.stateChangeContext.removeEventListener?.('statechange', this.contextStateChangeHandler);
+      }
+      this.contextStateChangeHandler = () => {
+        if (this.isContextPaused(this.audioContext)) {
+          this.attachUnlockListeners();
+        }
+      };
+      this.audioContext.addEventListener?.('statechange', this.contextStateChangeHandler);
+      this.stateChangeContext = this.audioContext;
+    }
+    if (this.audioContext && this.isContextPaused(this.audioContext)) {
       this.audioContext.resume().then(() => {
         if (this.audioContext?.state === 'running') {
           this.removeUnlockListeners();
@@ -249,12 +269,25 @@ export class SoundEngine {
     }
   }
 
+  private bindNodeCleanup(osc: OscillatorNode, ...nodes: AudioNode[]): void {
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+      } catch {}
+      for (const node of nodes) {
+        try {
+          node.disconnect();
+        } catch {}
+      }
+    };
+  }
+
   public playHoverTick(): void {
     if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastHoverTickAtMs < 50) return;
     this.lastHoverTickAtMs = nowMs;
-    if (this.audioContext.state === 'suspended') {
+    if (this.isContextPaused(this.audioContext)) {
       this.audioContext.resume().catch(() => {});
     }
     this.triggerSynthEnvelope(0.28, 0.08);
@@ -273,12 +306,7 @@ export class SoundEngine {
       osc.connect(gain);
       gain.connect(this.masterGain ?? ctx.destination);
 
-      osc.onended = () => {
-        try {
-          osc.disconnect();
-          gain.disconnect();
-        } catch {}
-      };
+      this.bindNodeCleanup(osc, gain);
       osc.start();
       osc.stop(now + 0.025);
     } catch {
@@ -289,7 +317,7 @@ export class SoundEngine {
   public playActTransition(fromIdx: number, toIdx: number): void {
     this.setActAtmosphere(toIdx);
     if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
-    if (this.audioContext.state === 'suspended') {
+    if (this.isContextPaused(this.audioContext)) {
       this.audioContext.resume().catch(() => {});
     }
     const duration = 0.42;
@@ -311,8 +339,9 @@ export class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.042, now + 0.06);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
+      let filter: BiquadFilterNode | null = null;
       if (typeof ctx.createBiquadFilter === 'function') {
-        const filter = ctx.createBiquadFilter();
+        filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
         filter.frequency.setValueAtTime(ascending ? 480 : 620, now);
         osc.connect(filter);
@@ -322,6 +351,11 @@ export class SoundEngine {
       }
 
       gain.connect(this.masterGain ?? ctx.destination);
+      if (filter) {
+        this.bindNodeCleanup(osc, filter, gain);
+      } else {
+        this.bindNodeCleanup(osc, gain);
+      }
       osc.start();
       osc.stop(now + duration);
     } catch {
@@ -335,7 +369,7 @@ export class SoundEngine {
 
   public playHapticClick(frequency: number = 2400, duration: number = 0.04): void {
     if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
-    if (this.audioContext.state === 'suspended') {
+    if (this.isContextPaused(this.audioContext)) {
       this.audioContext.resume().catch(() => {});
     }
     this.triggerSynthEnvelope(0.45, Math.max(duration, 0.14));
@@ -352,6 +386,7 @@ export class SoundEngine {
       osc.connect(gain);
       gain.connect(this.masterGain ?? this.audioContext.destination);
 
+      this.bindNodeCleanup(osc, gain);
       osc.start();
       osc.stop(this.audioContext.currentTime + duration);
     } catch {
@@ -361,7 +396,7 @@ export class SoundEngine {
 
   public playHarmonicHum(frequency: number = 220, duration: number = 0.35): void {
     if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
-    if (this.audioContext.state === 'suspended') {
+    if (this.isContextPaused(this.audioContext)) {
       this.audioContext.resume().catch(() => {});
     }
     this.triggerSynthEnvelope(0.68, duration);
@@ -379,6 +414,7 @@ export class SoundEngine {
       osc.connect(gain);
       gain.connect(this.masterGain ?? this.audioContext.destination);
 
+      this.bindNodeCleanup(osc, gain);
       osc.start();
       osc.stop(this.audioContext.currentTime + duration);
     } catch {
@@ -388,7 +424,7 @@ export class SoundEngine {
 
   public playTransitionSweep(startFreq: number = 140, endFreq: number = 480, duration: number = 0.45): void {
     if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
-    if (this.audioContext.state === 'suspended') {
+    if (this.isContextPaused(this.audioContext)) {
       this.audioContext.resume().catch(() => {});
     }
     this.triggerSynthEnvelope(0.62, duration);
@@ -406,6 +442,7 @@ export class SoundEngine {
       osc.connect(gain);
       gain.connect(this.masterGain ?? this.audioContext.destination);
 
+      this.bindNodeCleanup(osc, gain);
       osc.start();
       osc.stop(this.audioContext.currentTime + duration);
     } catch {
@@ -415,7 +452,7 @@ export class SoundEngine {
 
   public playSummitChime(): void {
     if (this.isAudioMuted || !this.audioContext || this.audioContext.state === 'closed') return;
-    if (this.audioContext.state === 'suspended') {
+    if (this.isContextPaused(this.audioContext)) {
       this.audioContext.resume().catch(() => {});
     }
     this.triggerSynthEnvelope(0.72, 0.45);
@@ -567,6 +604,11 @@ export class SoundEngine {
     this.activeSynthUntilMs = 0;
     this.activeSynthDurationMs = 0;
     this.activeSynthPeak = 0;
+    if (this.stateChangeContext && this.contextStateChangeHandler) {
+      this.stateChangeContext.removeEventListener?.('statechange', this.contextStateChangeHandler);
+    }
+    this.stateChangeContext = null;
+    this.contextStateChangeHandler = null;
     if (this.audioContext) {
       try {
         this.audioContext.close();

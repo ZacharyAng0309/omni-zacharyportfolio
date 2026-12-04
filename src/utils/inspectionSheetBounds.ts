@@ -20,7 +20,7 @@ export function getInspectionSheetBounds(viewportWidth: number): InspectionSheet
           ? 420
           : safeW >= 640
             ? 380
-            : Math.max(0, safeW - 24);
+            : Math.min(576, Math.max(0, safeW - 24));
   const sheetRightMarginPx = safeW >= 640 ? 24 : 12;
   const sheetLeftPx = Math.max(0, safeW - sheetWidthPx - sheetRightMarginPx);
   const sheetLeftPct = (sheetLeftPx / safeW) * 100;

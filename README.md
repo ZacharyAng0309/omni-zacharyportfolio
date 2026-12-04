@@ -12,10 +12,10 @@ A high-performance scrollytelling personal portfolio built with **React 19**, **
 ### Key Features
 - **High-Fidelity 3D Avatar**: Rigged Pixar-anime likeness companion (`zachary_companion.glb`, `v4.3`, `1.55 MB` with `EXT_meshopt_compression`, `41,367` tris, `19` bones, `7` slotted NLA clips, `4` rest-zero facial morphs) featuring dynamic cursor gaze tracking, contrapposto idle breathing, and integrated titanium spectacles.
 - **Interactive Scrollytelling Choreography**: Smooth waypoint-interpolated camera transitions across 6 thematic acts.
-- **Collapsible Architecture Deep Dives**: Expandable accordions for 5 flagship enterprise & AI case studies (*Hireti*, *ChronoAI*, *Soft Space Payment Platform*, *Petronas PIES*, *GDSC Bot*).
-- **Verified National Press Vault**: Full citations with transcripts and canonical links from *The Star* ("To the Land of the Alps, we go!"), *APU Media News*, and *EasyUni*.
+- **Modular Architecture Deep Dives**: Slide-over inspection sheet and modal drawers for 5 flagship enterprise & AI case studies (*Hireti*, *ChronoAI*, *Soft Space Payment Platform*, *Petronas PIES*, *Omni-Workstation*).
+- **Verified National Press Vault**: Full citations with transcripts and canonical links from *The Star* ("To the Land of the Alps, we go!") and *APU Media News*.
 - **Comprehensive Credentials**: Complete suite of all 7 Google Cloud GCPBoleh Skill Badges, Microsoft Azure AZ-900, Huawei Cloud HCCDA, and Google Project Management.
-- **Enterprise-Grade Performance**: Sub-1.5s initial paint, clamped DPR, code-split vendor chunks (`three`, `react`, `lucide`), and full `prefers-reduced-motion` WCAG 2.1 AA accessibility support.
+- **Enterprise-Grade Performance**: Sub-1.5s initial paint, clamped DPR, code-split vendor chunks (`three`, `react`, `lucide`), and full `prefers-reduced-motion` WCAG 2.2 AA accessibility support.
 
 ---
 

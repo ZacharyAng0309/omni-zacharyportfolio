@@ -645,6 +645,7 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       companionClip: string | null;
       portalOpenOk: boolean;
     }> = [];
+    const extraTransitionShotPaths: Record<string, string> = {};
     const extraTransitions = [
       { name: 'real_screen_act2_to_3_transition.png', sp: 0.319, check: 'act2' },
       { name: 'real_screen_act3_to_4_transition.png', sp: 0.514, check: 'act3' },
@@ -670,22 +671,39 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
           const companionClip = sc.getCompanionActiveClip();
           let portalOpenOk = false;
           if ('${tr.check}' === 'act2') {
-            portalOpenOk = Boolean(scene.getObjectByName('Act2CathedralPortalFrame'));
+            const bays = scene.getObjectByName('LibraryStackBays');
+            const arr = bays?.instanceMatrix?.array;
+            const bay9Dist = arr ? Math.hypot(arr[9 * 16 + 12], arr[9 * 16 + 14] + 2.2) : 0;
+            portalOpenOk = Boolean(scene.getObjectByName('Act2CathedralPortalFrame')) && bay9Dist > 6.70;
           } else if ('${tr.check}' === 'act3') {
             const screen = scene.getObjectByName('ArenaKeynoteBackdropFrame');
-            portalOpenOk = Boolean(scene.getObjectByName('Act3VomitoryPortalFrame')) && (!screen || !screen.visible || screen.position.y > 3.0);
+            const cones = scene.getObjectByName('ArenaSpotlightCones');
+            portalOpenOk =
+              Boolean(scene.getObjectByName('Act3VomitoryPortalFrame')) &&
+              (!screen || !screen.visible || screen.position.y > 3.0) &&
+              Boolean(cones && !cones.visible);
           } else if ('${tr.check}' === 'act4') {
-            portalOpenOk = Boolean(scene.getObjectByName('FarAlpineRidge_Near_L')) && Boolean(scene.getObjectByName('FarAlpineRidge_Near_R'));
+            const sunrise = scene.getObjectByName('Act4SunriseHorizonGroup');
+            const mist = scene.getObjectByName('AlpineInterRidgeMist');
+            portalOpenOk =
+              Boolean(scene.getObjectByName('FarAlpineRidge_Near_L')) &&
+              Boolean(scene.getObjectByName('FarAlpineRidge_Near_R')) &&
+              Boolean(sunrise && !sunrise.visible) &&
+              Boolean(mist && !mist.visible);
           } else if ('${tr.check}' === 'act5') {
             const hoist = scene.getObjectByName('Act5ReactorCoreHoist');
             const manifold = scene.getObjectByName('ReactorBaseManifold');
-            portalOpenOk = Boolean(hoist && hoist.position.y > 4.0) && Boolean(manifold && manifold.position.y < -1.8);
+            const busbars = scene.getObjectByName('ReactorFloorBusbars');
+            portalOpenOk =
+              Boolean(hoist && hoist.position.y > 4.0) &&
+              Boolean(manifold && manifold.position.y < -1.8) &&
+              Boolean(busbars && !busbars.visible);
           }
           return { avatarZ, companionClip, portalOpenOk };
         })()`,
         returnByValue: true,
       });
-      await takeScreenshot(tr.name);
+      extraTransitionShotPaths[tr.name] = await takeScreenshot(tr.name);
       const val = trEval?.result?.value as { avatarZ: number; companionClip: string | null; portalOpenOk: boolean } | undefined;
       if (val) {
         transitionPortalMetrics.push({
@@ -1357,8 +1375,10 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
     });
     await settleRenderFrames(6);
 
+    const mobileShotPaths: Record<string, string> = {};
     const mobileActCaptures: Array<[string, string]> = [
       ['timeline', 'mobile_act2_academy.png'],
+      ['vault', 'mobile_act3_crucible.png'],
       ['summit', 'mobile_act4_summit.png'],
       ['ai-solutions', 'mobile_act5_frontier.png'],
       ['contact', 'mobile_act6_portal.png'],
@@ -1375,7 +1395,7 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         })()`,
       });
       await settleRenderFrames(20);
-      await takeScreenshot(shotName);
+      mobileShotPaths[shotName] = await takeScreenshot(shotName);
     }
 
     // Restore Act 1 scroll cleanly before switching back to desktop 1280x800
@@ -1596,7 +1616,7 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       ref05: Array<{ w: number; h: number; whisperRight: number; whisperBottom: number; dockLeft: number; dockTop: number; nonOverlapping: boolean }>;
       ref08: Array<{ w: number; h: number; pinCount: number; expandedLabelCount: number; intersections: number; details: string[] }>;
       ref09: Array<{ section: string; sheetOpen: boolean; overlapCount: number; minBottomMarginPx: number | null }>;
-      ref10: Array<{ w: number; h: number; label: string; hudHeight: number; hudTop: number; hudBottom: number; dockTop: number; maxHotspotBottomPx: number; scrollWidth: number }>;
+      ref10: Array<{ w: number; h: number; label: string; hudHeight: number; hudTop: number; hudBottom: number; dockTop: number; timelineBottom: number; minHotspotTopPx: number | null; maxHotspotBottomPx: number; scrollWidth: number }>;
       ref06: { sheetTop: number; act6Top: number; deltaFromSheetTop: number } | null;
     } = {
       ref05: [],
@@ -1800,7 +1820,9 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
             await waitRaf(4);
             const whisper = document.querySelector('[data-testid="whisper-stage-hud"]')?.getBoundingClientRect();
             const dock = document.querySelector('[data-testid="spatial-stage-control-dock"]')?.getBoundingClientRect();
+            const timeline = document.querySelector('[data-testid="cinema-timeline-hud"]')?.getBoundingClientRect();
             const pins = Array.from(document.querySelectorAll('button[data-testid^="diegetic-hotspot-"]')).map((el) => el.getBoundingClientRect());
+            const minHotspotTopPx = pins.length > 0 ? Math.min(...pins.map((r) => r.top)) : null;
             const maxHotspotBottomPx = pins.length > 0 ? Math.max(...pins.map((r) => r.bottom)) : 0;
             out.push({
               w: ${w},
@@ -1810,6 +1832,8 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
               hudTop: whisper ? whisper.top : 0,
               hudBottom: whisper ? whisper.bottom : 999,
               dockTop: dock ? dock.top : 0,
+              timelineBottom: timeline ? timeline.bottom : 0,
+              minHotspotTopPx,
               maxHotspotBottomPx,
               scrollWidth: document.documentElement.scrollWidth,
             });
@@ -1971,8 +1995,8 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
     });
     wave3Metrics.ref16 = (ref16Res?.result?.value as Wave3Metrics['ref16']) ?? null;
 
-    // REF-17: 375x812 & 862x900 SlideOverInspectionSheet scroll-spy sync, no truncation, 36px lens pills, 420px md width
-    for (const [w, h, mobile] of [[375, 812, true], [862, 900, false]] as const) {
+    // REF-17: 375x812, 862x900 & 1280x800 SlideOverInspectionSheet scroll-spy sync, no truncation, 36px lens pills, responsive widths
+    for (const [w, h, mobile] of [[375, 812, true], [862, 900, false], [1280, 800, false]] as const) {
       await setCdpViewport(w, h, mobile);
       const ref17Res = await send('Runtime.evaluate', {
         awaitPromise: true,
@@ -2480,6 +2504,12 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         sceneControllerType: string;
         threeType: string;
       } | null;
+      ref24SubpathCheck: {
+        threeSceneReady: string | null;
+        failedStatuses: number[];
+        companionStatus: number;
+        portraitStatus: number;
+      } | null;
     }
 
     const wave4Metrics: Wave4Metrics = {
@@ -2488,6 +2518,7 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       ref23Mobile320: [],
       ref23Mobile375: null,
       ref24ProductionClean: null,
+      ref24SubpathCheck: null,
     };
 
     // REF-22 + viewport-fit=cover at 1280x800 (sheet closed & sheet open)
@@ -2774,6 +2805,21 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
 
         await sendClean('Page.enable');
         await sendClean('Runtime.enable');
+        await sendClean('Network.enable');
+        const subpathFailedStatuses: number[] = [];
+        let trackingSubpath = false;
+        cleanWs.addEventListener('message', (event: MessageEvent) => {
+          if (!trackingSubpath) return;
+          const data = JSON.parse(String(event.data));
+          if (data.method === 'Network.responseReceived') {
+            const st = Number(data.params?.response?.status ?? 0);
+            const url = String(data.params?.response?.url ?? '');
+            if (url.startsWith('http://127.0.0.1:') && st >= 400) {
+              subpathFailedStatuses.push(st);
+            }
+          }
+        });
+
         await sendClean('Page.navigate', { url: targetUrl });
 
         const cleanStart = Date.now();
@@ -2802,6 +2848,50 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
           });
           wave4Metrics.ref24ProductionClean =
             (cleanCheckRes?.result?.value as Wave4Metrics['ref24ProductionClean']) ?? null;
+        }
+
+        // Verify live subpath hosting (/omni-zacharyportfolio/) serves all bundles, GLBs & webp images cleanly
+        trackingSubpath = true;
+        const parsedTarget = new URL(targetUrl);
+        await sendClean('Page.navigate', { url: `${parsedTarget.origin}/omni-zacharyportfolio/` });
+        const subpathStart = Date.now();
+        let subpathReady = false;
+        while (Date.now() - subpathStart < 25000) {
+          const readyRes = await sendClean('Runtime.evaluate', {
+            expression: `document.body?.dataset?.threeSceneReady === 'true'`,
+            returnByValue: true,
+          });
+          if (readyRes?.result?.value === true) {
+            subpathReady = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        if (subpathReady) {
+          const subAssetRes = await sendClean('Runtime.evaluate', {
+            awaitPromise: true,
+            expression: `(async () => {
+              const comp = await fetch('./models/zachary_companion.glb');
+              const port = await fetch('./images/zachary_editorial_portrait.webp');
+              return {
+                threeSceneReady: document.body.dataset.threeSceneReady ?? null,
+                companionStatus: comp.status,
+                portraitStatus: port.status,
+              };
+            })()`,
+            returnByValue: true,
+          });
+          const val = subAssetRes?.result?.value as {
+            threeSceneReady: string | null;
+            companionStatus: number;
+            portraitStatus: number;
+          } | undefined;
+          if (val) {
+            wave4Metrics.ref24SubpathCheck = {
+              ...val,
+              failedStatuses: subpathFailedStatuses,
+            };
+          }
         }
       }
     } finally {
@@ -2844,12 +2934,17 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
         act1Intro: act1IntroShot,
         act1Usher: act1UsherShot,
         trans: transShot,
+        trans2: extraTransitionShotPaths['real_screen_act2_to_3_transition.png']!,
+        trans3: extraTransitionShotPaths['real_screen_act3_to_4_transition.png']!,
+        trans4: extraTransitionShotPaths['real_screen_act4_to_5_transition.png']!,
+        trans5: extraTransitionShotPaths['real_screen_act5_to_6_transition.png']!,
         act2: act2Shot,
         act3Crucible: act3CrucibleShot,
         act3Surge: act3SurgeShot,
         act4: act4Shot,
         act5: act5Shot,
         act6: act6Shot,
+        mobileAct3: mobileShotPaths['mobile_act3_crucible.png']!,
       },
       browserErrors,
       browserWarnings,
@@ -2873,9 +2968,12 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
     const rootDir = path.resolve(__dirname, '../../');
     const distDir = path.resolve(rootDir, 'dist');
 
-    // Create simple HTTP server serving distDir
+    // Create simple HTTP server serving distDir (supports root and /omni-zacharyportfolio/ subpath)
     const server = http.createServer((req, res) => {
       let reqPath = req.url?.split('?')[0] || '/';
+      if (reqPath.startsWith('/omni-zacharyportfolio')) {
+        reqPath = reqPath.slice('/omni-zacharyportfolio'.length) || '/';
+      }
       if (reqPath === '/') reqPath = '/index.html';
       const filePath = path.join(distDir, reqPath);
 
@@ -3152,12 +3250,15 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
           }
         }
 
-        // REF-10: 375x812 (all 6 acts + transit) & 320x568 (all 6 acts)
+        // REF-10 + Wave 5 Timeline top-clearance across 375x812 (all 6 acts + transit) & 320x568 (all 6 acts)
         expect(rm.ref10).toHaveLength(13);
         for (const entry of rm.ref10) {
           expect(entry.hudHeight).toBeLessThanOrEqual(240);
           expect(entry.hudTop).toBeGreaterThan(entry.maxHotspotBottomPx);
           expect(entry.hudBottom).toBeLessThan(entry.dockTop);
+          if (entry.minHotspotTopPx !== null) {
+            expect(entry.minHotspotTopPx).toBeGreaterThanOrEqual(entry.timelineBottom);
+          }
           expect(entry.scrollWidth).toBeLessThanOrEqual(entry.w);
         }
 
@@ -3195,8 +3296,8 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
         expect(w3.ref16.scrollProgressAfterScrub).toBeGreaterThan(w3.ref16.scrollProgressBefore + 0.25);
         expect(w3.ref16.scrollYAfterScrub).toBeGreaterThan(0);
 
-        // REF-17: 375x812 & 862x900 SlideOverInspectionSheet scroll-spy sync, no truncation, >=36px lens pills, 420px md width
-        expect(w3.ref17).toHaveLength(2);
+        // REF-17: 375x812, 862x900 & 1280x800 SlideOverInspectionSheet scroll-spy sync, no truncation, >=36px lens pills, responsive widths
+        expect(w3.ref17).toHaveLength(3);
         for (const entry of w3.ref17) {
           expect(entry.act1BadgeText).toContain('Act 01');
           expect(entry.act1BadgeScrollW).toBeLessThanOrEqual(entry.act1BadgeClientW);
@@ -3214,6 +3315,8 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
           expect(entry.act4BadgeScrollW).toBeLessThanOrEqual(entry.act4BadgeClientW);
           if (entry.w === 862) {
             expect(Math.abs(entry.sheetWidth - 420)).toBeLessThanOrEqual(1);
+          } else if (entry.w === 1280) {
+            expect(Math.abs(entry.sheetWidth - 500)).toBeLessThanOrEqual(1);
           }
         }
 
@@ -3296,6 +3399,13 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
         expect(w4.ref24ProductionClean.hasCanvas).toBe(true);
         expect(w4.ref24ProductionClean.sceneControllerType).toBe('undefined');
         expect(w4.ref24ProductionClean.threeType).toBe('undefined');
+
+        // Subpath /omni-zacharyportfolio/ live asset & boot check
+        expect(w4.ref24SubpathCheck).not.toBeNull();
+        expect(w4.ref24SubpathCheck.threeSceneReady).toBe('true');
+        expect(w4.ref24SubpathCheck.failedStatuses).toEqual([]);
+        expect(w4.ref24SubpathCheck.companionStatus).toBe(200);
+        expect(w4.ref24SubpathCheck.portraitStatus).toBe(200);
       }
 
       // Verify all screenshots against golden baselines with 1.5% pixel mismatch threshold (AC-VISUAL-01, AC-VISUAL-03)
