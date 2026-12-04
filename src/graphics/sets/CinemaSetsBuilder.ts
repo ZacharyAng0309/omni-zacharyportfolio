@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getCorridorTransitState } from '../core/stationProgress';
+import { getCanonicalStationProgress, getCorridorTransitState } from '../core/stationProgress';
 
 export interface ChapterBackdropAnchor {
   zCenter: number;
@@ -49,7 +49,52 @@ export class CinemaSetsBuilder {
   }> = [];
   private spotlightPodsInst: THREE.InstancedMesh | null = null;
   private spotlightPodDummy: THREE.Object3D = new THREE.Object3D();
+  private gateScratchDummy: THREE.Object3D = new THREE.Object3D();
   private act1StudioMaterials: THREE.MeshStandardMaterial[] = [];
+  private act1ApseGate: {
+    monolithInst: THREE.InstancedMesh;
+    trimInst: THREE.InstancedMesh;
+    washInst: THREE.InstancedMesh;
+    portalFrame: THREE.Group;
+    portalFrameMat: THREE.MeshBasicMaterial;
+    centerX: number;
+    centerZ: number;
+    floorY: number;
+    apseRadius: number;
+    baseAngles: number[];
+    lastOpen: number;
+  } | null = null;
+  private act2LibraryGate: {
+    bayInst: THREE.InstancedMesh;
+    pilasterInst: THREE.InstancedMesh;
+    warmInst: THREE.InstancedMesh;
+    spineInst: THREE.InstancedMesh;
+    floorY: number;
+    halfStep: number;
+    bays: Array<{ baseAngle: number; baseRadius: number }>;
+    lastOpen: number;
+  } | null = null;
+  private act3KeynoteGate: {
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    baseY: number;
+    baseOpacity: number;
+  } | null = null;
+  private act4SunriseGate: {
+    group: THREE.Group;
+    fadeItems: Array<{ mat: THREE.MeshBasicMaterial; baseOpacity: number; isAnimatedRing?: boolean }>;
+    mistMesh: THREE.Mesh;
+    mistMat: THREE.MeshBasicMaterial;
+    mistBaseOpacity: number;
+  } | null = null;
+  private act5ReactorGate: {
+    coreHoistGroup: THREE.Group;
+    baseManifold: THREE.Mesh;
+    manifoldBaseY: number;
+    plasmaMesh: THREE.Mesh;
+    plasmaMat: THREE.MeshBasicMaterial;
+    airlockTrimMat: THREE.MeshBasicMaterial;
+  } | null = null;
   private act6EclipseMats: THREE.MeshBasicMaterial[] = [];
   private act6CoronaMat: THREE.MeshBasicMaterial | null = null;
   private sunHaloMesh: THREE.Mesh | null = null;
@@ -382,9 +427,11 @@ export class CinemaSetsBuilder {
     washInst.name = 'AtelierApseFloorWashes';
 
     const dummy = new THREE.Object3D();
+    const act1BaseAngles: number[] = [];
     for (let i = 0; i < apseCount; i++) {
       const frac = i / (apseCount - 1);
       const angle = (frac - 0.5) * THREE.MathUtils.degToRad(144);
+      act1BaseAngles.push(angle);
       const x = centerX + Math.sin(angle) * apseRadius;
       const z = centerZ - Math.cos(angle) * apseRadius;
       const yaw = -angle;
@@ -419,6 +466,45 @@ export class CinemaSetsBuilder {
     trimInst.instanceMatrix.needsUpdate = true;
     washInst.instanceMatrix.needsUpdate = true;
     group.add(monolithInst, trimInst, washInst);
+
+    // 3b. Champagne-brass Architectural Apse Portal Frame (illuminates as center blades slide open on departure)
+    const portalFrame = new THREE.Group();
+    portalFrame.name = 'Act1ApsePortalFrame';
+    portalFrame.visible = false;
+    const portalFrameMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xd4b483,
+        transparent: true,
+        opacity: 0,
+      })
+    );
+    const jambGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 4.1, 0.12));
+    const lintelGeo = this.trackGeo(new THREE.BoxGeometry(4.12, 0.10, 0.14));
+    const portalCenterX = 0.83; // Aligns to world X = 1.18 Act 1->2 Skybridge centerline
+    const portalZ = centerZ - apseRadius + 0.18;
+    for (const side of [-1, 1] as const) {
+      const jamb = new THREE.Mesh(jambGeo, portalFrameMat);
+      jamb.position.set(portalCenterX + side * 2.02, floorY + 2.05, portalZ);
+      portalFrame.add(jamb);
+    }
+    const lintel = new THREE.Mesh(lintelGeo, portalFrameMat);
+    lintel.position.set(portalCenterX, floorY + 4.12, portalZ);
+    portalFrame.add(lintel);
+    group.add(portalFrame);
+
+    this.act1ApseGate = {
+      monolithInst,
+      trimInst,
+      washInst,
+      portalFrame,
+      portalFrameMat,
+      centerX,
+      centerZ,
+      floorY,
+      apseRadius,
+      baseAngles: act1BaseAngles,
+      lastOpen: 0,
+    };
 
     // 4. Minimalist overhead dark-anodized studio canopy ring (Y = 3.55m) with subtle warm cove rim
     const canopyGeo = this.trackGeo(new THREE.TorusGeometry(2.65, 0.055, 16, 96));
@@ -584,11 +670,14 @@ export class CinemaSetsBuilder {
     const dummy = new THREE.Object3D();
     let warmIdx = 0;
     let spineIdx = 0;
+    const halfStep = ((Math.PI * 1.44) / Math.max(stackBayCount - 1, 1)) * 0.5;
+    const act2BayBases: Array<{ baseAngle: number; baseRadius: number }> = [];
 
     for (let i = 0; i < stackBayCount; i++) {
       const frac = i / Math.max(stackBayCount - 1, 1);
       const angle = (frac - 0.5) * Math.PI * 1.44; // sweeps seamlessly across left flank, apse center, right flank behind stage
       const radius = 6.2 + (i % 2) * 0.18;
+      act2BayBases.push({ baseAngle: angle, baseRadius: radius });
       const x = Math.sin(angle) * radius;
       const z = -2.2 - Math.cos(angle) * radius;
       const rotY = -angle;
@@ -602,7 +691,6 @@ export class CinemaSetsBuilder {
       bayInst.setMatrixAt(i, dummy.matrix);
 
       // Vertical brass divider pilaster centered cleanly between adjacent gallery bays
-      const halfStep = (Math.PI * 1.44) / Math.max(stackBayCount - 1, 1) * 0.5;
       dummy.position.set(
         Math.sin(angle + halfStep) * (radius - 0.24),
         floorY + 2.65,
@@ -648,6 +736,40 @@ export class CinemaSetsBuilder {
       spineInst.instanceColor.needsUpdate = true;
     }
     group.add(bayInst, warmInst, pilasterInst, spineInst);
+
+    // Permanent Vaulted Walnut & Antique-Brass Cathedral Archive Portal Frame (clear 4.5m span around Act 2->3 exit)
+    const cathedralPortalFrame = new THREE.Group();
+    cathedralPortalFrame.name = 'Act2CathedralPortalFrame';
+    const portalPierGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 4.6, 0.56));
+    const portalTrimGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 4.5, 0.60));
+    const portalArchGeo = this.trackGeo(new THREE.TorusGeometry(2.38, 0.11, 10, 44, Math.PI));
+    const portalHaloGeo = this.trackGeo(new THREE.TorusGeometry(2.24, 0.022, 8, 44, Math.PI));
+    const portalAxisX = 0.35; // world X = 0.70 framing companion (X=0.81) and camera
+    const portalZ = -8.12;
+    for (const side of [-1, 1] as const) {
+      const pPier = new THREE.Mesh(portalPierGeo, walnutMat);
+      pPier.position.set(portalAxisX + side * 2.42, floorY + 2.30, portalZ);
+      const pTrim = new THREE.Mesh(portalTrimGeo, brassMat);
+      pTrim.position.set(portalAxisX + side * 2.26, floorY + 2.30, portalZ);
+      cathedralPortalFrame.add(pPier, pTrim);
+    }
+    const pArch = new THREE.Mesh(portalArchGeo, brassMat);
+    pArch.position.set(portalAxisX, floorY + 3.10, portalZ);
+    const pHalo = new THREE.Mesh(portalHaloGeo, ribHaloMat);
+    pHalo.position.set(portalAxisX, floorY + 3.10, portalZ + 0.08);
+    cathedralPortalFrame.add(pArch, pHalo);
+    group.add(cathedralPortalFrame);
+
+    this.act2LibraryGate = {
+      bayInst,
+      pilasterInst,
+      warmInst,
+      spineInst,
+      floorY,
+      halfStep,
+      bays: act2BayBases,
+      lastOpen: 0,
+    };
 
     // Flush inlaid brass floor compass ring circling the scholar island
     const floorInlayRing = new THREE.Mesh(
@@ -789,26 +911,62 @@ export class CinemaSetsBuilder {
     this.spotlightPodsInst = podInst;
     group.add(podInst, coneInst);
 
-    // Sweeping Rear-Only Amphitheater Stadium Tiers (Cylinder arc around -Z = PI, never entering +Z foreground)
+    // Sweeping Rear Amphitheater Stadium Wings split around a wide Central Vomitory Exit Tunnel
+    // Clears both the Act 3->4 Skybridge arches (local X <= +3.0) and SkybridgeFlankPier_2_* (local X in [-3.5, +4.9])
+    const tierGapAngles: Array<{ gapRight: number; gapLeft: number }> = [];
     for (let tier = 0; tier < 5; tier++) {
       const radius = 5.8 + tier * 1.45;
-      const tierGeo = this.trackGeo(
-        new THREE.CylinderGeometry(radius, radius + 0.45, 0.55, 48, 1, true, Math.PI * 0.42, Math.PI * 1.16)
-      );
-      const tierMesh = new THREE.Mesh(tierGeo, tierConcreteMat);
-      tierMesh.name = `StadiumTier_${tier}`;
-      tierMesh.position.set(0, floorY + 0.38 + tier * 0.64, -2.0);
-      group.add(tierMesh);
+      const gapRight = Math.asin(Math.min(0.94, 5.45 / radius));
+      const gapLeft = Math.asin(Math.min(0.75, 4.05 / radius));
+      tierGapAngles.push({ gapRight, gapLeft });
 
-      const ledGeo = this.trackGeo(
-        new THREE.CylinderGeometry(radius - 0.04, radius - 0.04, 0.042, 48, 1, true, Math.PI * 0.42, Math.PI * 1.16)
-      );
-      const ledMesh = new THREE.Mesh(ledGeo, cyanRibbonMat);
-      ledMesh.position.set(0, floorY + 0.65 + tier * 0.64, -2.0);
-      group.add(ledMesh);
+      const rightLen = Math.max(0.18, Math.PI - gapRight - Math.PI * 0.42);
+      const leftStart = Math.PI + gapLeft;
+      const leftLen = Math.max(0.18, Math.PI * 1.58 - leftStart);
+
+      for (const [suffix, thetaStart, thetaLen] of [
+        ['R', Math.PI * 0.42, rightLen],
+        ['L', leftStart, leftLen],
+      ] as const) {
+        const tierGeo = this.trackGeo(
+          new THREE.CylinderGeometry(radius, radius + 0.45, 0.55, 26, 1, true, thetaStart, thetaLen)
+        );
+        const tierMesh = new THREE.Mesh(tierGeo, tierConcreteMat);
+        tierMesh.name = `StadiumTier_${tier}_${suffix}`;
+        tierMesh.position.set(0, floorY + 0.38 + tier * 0.64, -2.0);
+        group.add(tierMesh);
+
+        const ledGeo = this.trackGeo(
+          new THREE.CylinderGeometry(radius - 0.04, radius - 0.04, 0.042, 26, 1, true, thetaStart, thetaLen)
+        );
+        const ledMesh = new THREE.Mesh(ledGeo, cyanRibbonMat);
+        ledMesh.position.set(0, floorY + 0.65 + tier * 0.64, -2.0);
+        group.add(ledMesh);
+      }
     }
 
-    // Panoramic amphitheater seat micro-LED embers & sleek stage horizon frame behind lectern
+    // Architectural Dark-Slate & Cyan Stadium Vomitory Tunnel Portal Frame cleanly enclosing the Act 3->4 Skybridge arches
+    const vomitoryFrame = new THREE.Group();
+    vomitoryFrame.name = 'Act3VomitoryPortalFrame';
+    const vomPierGeo = this.trackGeo(new THREE.BoxGeometry(0.34, 4.15, 0.52));
+    const vomTrimGeo = this.trackGeo(new THREE.BoxGeometry(0.05, 3.95, 0.56));
+    const vomBeamGeo = this.trackGeo(new THREE.BoxGeometry(6.94, 0.24, 0.56));
+    const vomBeamStripGeo = this.trackGeo(new THREE.BoxGeometry(6.5, 0.04, 0.08));
+    for (const px of [-2.85, 3.75] as const) {
+      const pier = new THREE.Mesh(vomPierGeo, trussSteelMat);
+      pier.position.set(px, floorY + 2.08, -7.65);
+      const trim = new THREE.Mesh(vomTrimGeo, cyanRibbonMat);
+      trim.position.set(px + (px < 0 ? 0.18 : -0.18), floorY + 2.08, -7.65);
+      vomitoryFrame.add(pier, trim);
+    }
+    const vomBeam = new THREE.Mesh(vomBeamGeo, trussSteelMat);
+    vomBeam.position.set(0.45, floorY + 4.16, -7.65);
+    const vomBeamStrip = new THREE.Mesh(vomBeamStripGeo, cyanRibbonMat);
+    vomBeamStrip.position.set(0.45, floorY + 4.02, -7.36);
+    vomitoryFrame.add(vomBeam, vomBeamStrip);
+    group.add(vomitoryFrame);
+
+    // Panoramic amphitheater seat micro-LED embers distributed strictly across Left & Right Stadium Wings (zero tunnel embers)
     const emberCount = 120;
     const emberGeo = this.trackGeo(new THREE.BoxGeometry(0.055, 0.04, 0.04));
     const emberMat = this.trackMat(
@@ -828,8 +986,13 @@ export class CinemaSetsBuilder {
     for (let e = 0; e < emberCount; e++) {
       const tier = e % 5;
       const radius = 5.86 + tier * 1.45;
-      const frac = ((Math.floor(e / 5) + 0.5) / 24);
-      const ang = Math.PI * 0.44 + frac * Math.PI * 1.12;
+      const slot = Math.floor(e / 5); // 0..23
+      const { gapRight, gapLeft } = tierGapAngles[tier]!;
+      const isRightWing = slot < 12;
+      const wingFrac = ((isRightWing ? slot : slot - 12) + 0.5) / 12;
+      const ang = isRightWing
+        ? Math.PI * 0.44 + wingFrac * Math.max(0.1, Math.PI - gapRight - 0.04 - Math.PI * 0.44)
+        : Math.PI + gapLeft + 0.04 + wingFrac * Math.max(0.1, Math.PI * 1.56 - (Math.PI + gapLeft + 0.04));
       const ex = Math.sin(ang) * radius;
       const ez = -2.0 + Math.cos(ang) * radius;
       dummy.position.set(ex, floorY + 0.50 + tier * 0.64 + aRand() * 0.10, ez);
@@ -841,23 +1004,33 @@ export class CinemaSetsBuilder {
     emberInst.instanceMatrix.needsUpdate = true;
     group.add(emberInst);
 
+    const keynoteBaseOpacity = this.featheredBeamTex ? 0.14 : 0.05;
+    const keynoteBackdropMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x0ea5e9,
+        map: this.featheredBeamTex,
+        transparent: true,
+        opacity: keynoteBaseOpacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
     const keynoteBackdrop = new THREE.Mesh(
       this.trackGeo(new THREE.CylinderGeometry(5.15, 5.15, 2.2, 40, 1, true, Math.PI * 0.72, Math.PI * 0.56)),
-      this.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0x0ea5e9,
-          map: this.featheredBeamTex,
-          transparent: true,
-          opacity: this.featheredBeamTex ? 0.14 : 0.05,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        })
-      )
+      keynoteBackdropMat
     );
     keynoteBackdrop.name = 'ArenaKeynoteBackdropFrame';
-    keynoteBackdrop.position.set(0, floorY + 1.45, -1.8);
+    const keynoteBaseY = floorY + 1.45;
+    keynoteBackdrop.position.set(0, keynoteBaseY, -1.8);
     group.add(keynoteBackdrop);
+
+    this.act3KeynoteGate = {
+      mesh: keynoteBackdrop,
+      mat: keynoteBackdropMat,
+      baseY: keynoteBaseY,
+      baseOpacity: keynoteBaseOpacity,
+    };
 
     this.addLightShafts(group, 2, 0x38bdf8, [
       { x: -3.2, y: 1.0, z: -3.4, rotZ: -0.24, w: 2.8, h: 5.4, opacity: 0.16 },
@@ -871,21 +1044,42 @@ export class CinemaSetsBuilder {
    * Layered far Alpine silhouettes + huge golden sunrise solar bloom + drifting 3D cloud sea.
    */
   private populateAct4AlpineSunrise(group: THREE.Group, floorY: number): void {
-    // 1. Far Deep Alpine Silhouette Mountain Band (behind foreground Pilatus GLB, spanning right horizon cleanly)
-    const ridge1Shape = new THREE.Shape();
-    ridge1Shape.moveTo(-24, -4);
-    const pts1 = [
-      [-24, 1.4], [-20, 3.2], [-16, 1.9], [-12.5, 4.1], [-9.0, 2.3],
-      [-5.2, 4.6], [-2.0, 2.5], [1.6, 3.9], [5.4, 3.5], [9.2, 4.85],
-      [13.5, 3.4], [17.8, 4.4], [22.0, 2.8], [24.0, 2.9],
-    ];
-    for (const p of pts1) {
-      ridge1Shape.lineTo(p[0]!, p[1]!);
-    }
-    ridge1Shape.lineTo(24, -4);
-    ridge1Shape.closePath();
+    // 1. Far Deep Alpine Silhouette Mountain Bands split cleanly around the Central Alpine Valley Pass (local X in [-2.2, +3.0])
+    const buildRidgeShape = (pts: ReadonlyArray<readonly [number, number]>, startX: number, endX: number): THREE.Shape => {
+      const shape = new THREE.Shape();
+      shape.moveTo(startX, -4.0);
+      for (const p of pts) {
+        shape.lineTo(p[0], p[1]);
+      }
+      shape.lineTo(endX, -4.0);
+      shape.closePath();
+      return shape;
+    };
 
-    const ridge1Geo = this.trackGeo(new THREE.ShapeGeometry(ridge1Shape));
+    const ridgeNearLeftGeo = this.trackGeo(
+      new THREE.ShapeGeometry(
+        buildRidgeShape(
+          [
+            [-24, 1.4], [-20, 3.2], [-16, 1.9], [-12.5, 4.1], [-9.0, 2.3],
+            [-5.6, 4.5], [-3.4, 2.4], [-2.2, -1.6],
+          ],
+          -24,
+          -2.2
+        )
+      )
+    );
+    const ridgeNearRightGeo = this.trackGeo(
+      new THREE.ShapeGeometry(
+        buildRidgeShape(
+          [
+            [3.0, -1.6], [4.4, 2.8], [6.4, 3.8], [9.4, 4.85],
+            [13.5, 3.4], [17.8, 4.4], [22.0, 2.8], [24.0, 2.9],
+          ],
+          3.0,
+          24.0
+        )
+      )
+    );
     const ridge1Mat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x1d2638,
@@ -896,10 +1090,13 @@ export class CinemaSetsBuilder {
         side: THREE.DoubleSide,
       })
     );
-    const ridge1Mesh = new THREE.Mesh(ridge1Geo, ridge1Mat);
-    ridge1Mesh.name = 'FarAlpineRidge_Near';
-    ridge1Mesh.position.set(0, -1.0, -9.2);
-    group.add(ridge1Mesh);
+    const ridge1Left = new THREE.Mesh(ridgeNearLeftGeo, ridge1Mat);
+    ridge1Left.name = 'FarAlpineRidge_Near_L';
+    ridge1Left.position.set(0, -1.0, -9.2);
+    const ridge1Right = new THREE.Mesh(ridgeNearRightGeo, ridge1Mat);
+    ridge1Right.name = 'FarAlpineRidge_Near_R';
+    ridge1Right.position.set(0, -1.0, -9.2);
+    group.add(ridge1Left, ridge1Right);
 
     const ridge2Mat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -911,19 +1108,46 @@ export class CinemaSetsBuilder {
         side: THREE.DoubleSide,
       })
     );
-    const ridge2Mesh = new THREE.Mesh(ridge1Geo, ridge2Mat);
-    ridge2Mesh.name = 'FarAlpineRidge_Distant';
-    ridge2Mesh.position.set(1.8, -0.35, -13.6);
-    ridge2Mesh.scale.set(1.25, 1.15, 1);
-    group.add(ridge2Mesh);
+    const ridgeDistLeftGeo = this.trackGeo(
+      new THREE.ShapeGeometry(
+        buildRidgeShape(
+          [
+            [-28, 1.8], [-22, 3.9], [-16, 2.7], [-11.5, 4.7], [-7.5, 3.2],
+            [-4.2, 4.3], [-2.5, -1.8],
+          ],
+          -28,
+          -2.5
+        )
+      )
+    );
+    const ridgeDistRightGeo = this.trackGeo(
+      new THREE.ShapeGeometry(
+        buildRidgeShape(
+          [
+            [3.2, -1.8], [5.4, 3.5], [8.8, 4.9], [13.2, 4.0],
+            [18.5, 5.1], [24.0, 3.6], [28.0, 3.2],
+          ],
+          3.2,
+          28.0
+        )
+      )
+    );
+    const ridge2Left = new THREE.Mesh(ridgeDistLeftGeo, ridge2Mat);
+    ridge2Left.name = 'FarAlpineRidge_Distant_L';
+    ridge2Left.position.set(0, -0.35, -13.6);
+    const ridge2Right = new THREE.Mesh(ridgeDistRightGeo, ridge2Mat);
+    ridge2Right.name = 'FarAlpineRidge_Distant_R';
+    ridge2Right.position.set(0, -0.35, -13.6);
+    group.add(ridge2Left, ridge2Right);
 
-    // Layered aerial-perspective mist bands between near & distant ridges so peaks separate without a hard top seam
+    // Layered aerial-perspective mist bands between near & distant ridges (fades smoothly during Act 4->5 transit)
+    const mistBaseOpacity = this.softCloudTex ? 0.30 : (this.featheredBeamTex ? 0.14 : 0.06);
     const interRidgeMistMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xffd199,
         map: this.softCloudTex ?? this.featheredBeamTex,
         transparent: true,
-        opacity: this.softCloudTex ? 0.30 : (this.featheredBeamTex ? 0.14 : 0.06),
+        opacity: mistBaseOpacity,
         depthWrite: false,
         fog: false,
       })
@@ -950,8 +1174,10 @@ export class CinemaSetsBuilder {
     summitDeckRing.position.set(0.35, floorY + 0.02, -0.2);
     group.add(summitDeckRing);
 
-    // 2. Radiant Golden Sunrise Disc & Atmospheric Dawn Halo (framed inside central Alpine saddle at X = -0.35, Y = 3.65)
-    const sunCoreGeo = this.trackGeo(new THREE.CircleGeometry(1.38, 32));
+    // 2. Radiant Golden Sunrise Disc & Atmospheric Dawn Halo (staged beyond Act 4->5 walk at Z_local = -22.0 & faded on departure)
+    const sunriseGroup = new THREE.Group();
+    sunriseGroup.name = 'Act4SunriseHorizonGroup';
+    const sunCoreGeo = this.trackGeo(new THREE.CircleGeometry(1.95, 32));
     const sunCoreMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xffe4a0,
@@ -962,16 +1188,17 @@ export class CinemaSetsBuilder {
     );
     const sunCore = new THREE.Mesh(sunCoreGeo, sunCoreMat);
     sunCore.name = 'AlpineSunriseSunDisc';
-    sunCore.position.set(-0.35, 3.65, -14.6);
-    group.add(sunCore);
+    sunCore.position.set(-0.35, 4.45, -22.0);
+    sunriseGroup.add(sunCore);
 
-    const haloGeo = this.trackGeo(new THREE.PlaneGeometry(11.5, 11.5));
+    const haloBaseOpacity = this.softCloudTex ? 0.42 : 0.14;
+    const haloGeo = this.trackGeo(new THREE.PlaneGeometry(16.2, 16.2));
     const haloMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xffb85c,
         map: this.softCloudTex,
         transparent: true,
-        opacity: this.softCloudTex ? 0.42 : 0.14,
+        opacity: haloBaseOpacity,
         depthWrite: false,
         fog: false,
         blending: THREE.AdditiveBlending,
@@ -979,11 +1206,11 @@ export class CinemaSetsBuilder {
     );
     const sunHalo = new THREE.Mesh(haloGeo, haloMat);
     sunHalo.name = 'AlpineSunriseHalo';
-    sunHalo.position.set(-0.35, 3.65, -14.4);
+    sunHalo.position.set(-0.35, 4.45, -21.8);
     this.sunHaloMesh = sunHalo;
-    group.add(sunHalo);
+    sunriseGroup.add(sunHalo);
 
-    const innerHaloRingGeo = this.trackGeo(new THREE.TorusGeometry(1.62, 0.018, 10, 48));
+    const innerHaloRingGeo = this.trackGeo(new THREE.TorusGeometry(2.30, 0.024, 10, 48));
     const innerHaloRingMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xfff1c2,
@@ -994,11 +1221,11 @@ export class CinemaSetsBuilder {
     );
     const innerHaloRing = new THREE.Mesh(innerHaloRingGeo, innerHaloRingMat);
     innerHaloRing.name = 'AlpineSunriseInnerHaloRing';
-    innerHaloRing.position.set(-0.35, 3.65, -14.52);
-    group.add(innerHaloRing);
+    innerHaloRing.position.set(-0.35, 4.45, -21.92);
+    sunriseGroup.add(innerHaloRing);
     this.animatedRings.push(innerHaloRing);
 
-    const coronaRingGeo = this.trackGeo(new THREE.TorusGeometry(1.94, 0.026, 10, 48));
+    const coronaRingGeo = this.trackGeo(new THREE.TorusGeometry(2.75, 0.034, 10, 48));
     const coronaRingMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xffdf8e,
@@ -1009,17 +1236,18 @@ export class CinemaSetsBuilder {
     );
     const coronaRing = new THREE.Mesh(coronaRingGeo, coronaRingMat);
     coronaRing.name = 'AlpineSunriseCoronaRing';
-    coronaRing.position.set(-0.35, 3.65, -14.5);
-    group.add(coronaRing);
+    coronaRing.position.set(-0.35, 4.45, -21.9);
+    sunriseGroup.add(coronaRing);
     this.animatedRings.push(coronaRing);
 
-    const alpineVeilGeo = this.trackGeo(new THREE.PlaneGeometry(26.0, 7.5));
+    const veilBaseOpacity = this.featheredBeamTex ? 0.28 : 0.08;
+    const alpineVeilGeo = this.trackGeo(new THREE.PlaneGeometry(36.0, 10.5));
     const alpineVeilMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xffb347,
         map: this.featheredBeamTex,
         transparent: true,
-        opacity: this.featheredBeamTex ? 0.28 : 0.08,
+        opacity: veilBaseOpacity,
         depthWrite: false,
         fog: false,
         blending: THREE.AdditiveBlending,
@@ -1027,27 +1255,45 @@ export class CinemaSetsBuilder {
     );
     const alpineVeil = new THREE.Mesh(alpineVeilGeo, alpineVeilMat);
     alpineVeil.name = 'AlpineHorizonGlowVeil';
-    alpineVeil.position.set(0, 1.85, -14.2);
-    group.add(alpineVeil);
+    alpineVeil.position.set(0, 2.35, -21.6);
+    sunriseGroup.add(alpineVeil);
+    group.add(sunriseGroup);
 
-    // 3. Drifting 3D Volumetric Alpine Cloud Sea nestled across valleys below & behind Pilatus
-    const cloudGeo = this.trackGeo(new THREE.PlaneGeometry(10.5, 4.2));
+    this.act4SunriseGate = {
+      group: sunriseGroup,
+      fadeItems: [
+        { mat: sunCoreMat, baseOpacity: 0.94 },
+        { mat: haloMat, baseOpacity: haloBaseOpacity },
+        { mat: innerHaloRingMat, baseOpacity: 0.42, isAnimatedRing: true },
+        { mat: coronaRingMat, baseOpacity: 0.36, isAnimatedRing: true },
+        { mat: alpineVeilMat, baseOpacity: veilBaseOpacity },
+      ],
+      mistMesh: interRidgeMist,
+      mistMat: interRidgeMistMat,
+      mistBaseOpacity: mistBaseOpacity,
+    };
+
+    // 3. Drifting 3D Volumetric Alpine Cloud Sea nestled strictly along the Left & Right mountain valleys (clear of central pass)
+    const cloudGeo = this.trackGeo(new THREE.PlaneGeometry(7.2, 3.0));
     let seed = 8821;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 4294967296;
     };
     const valleyCloudBanks = [
-      { cx: -4.6, cy: floorY + 0.56, cz: -3.8, op: 0.68 },
-      { cx: -3.2, cy: floorY + 0.78, cz: -4.9, op: 0.62 },
-      { cx: -5.4, cy: floorY + 0.42, cz: -5.2, op: 0.58 },
-      { cx: 4.5, cy: floorY + 0.52, cz: -4.0, op: 0.68 },
-      { cx: 3.1, cy: floorY + 0.76, cz: -5.0, op: 0.62 },
-      { cx: 5.5, cy: floorY + 0.38, cz: -5.4, op: 0.58 },
+      { cx: -6.2, cy: floorY + 0.56, cz: -3.8, op: 0.68 },
+      { cx: -5.4, cy: floorY + 0.78, cz: -4.9, op: 0.62 },
+      { cx: -7.2, cy: floorY + 0.42, cz: -5.2, op: 0.58 },
+      { cx: 7.1, cy: floorY + 0.52, cz: -4.0, op: 0.68 },
+      { cx: 6.4, cy: floorY + 0.76, cz: -5.0, op: 0.62 },
+      { cx: 8.0, cy: floorY + 0.38, cz: -5.4, op: 0.58 },
     ];
     for (let i = 0; i < 20 + valleyCloudBanks.length; i++) {
       const bank = i >= 20 ? valleyCloudBanks[i - 20] : undefined;
-      const cx = bank ? bank.cx : (i / 19 - 0.5) * 26.0 + (rand() - 0.5) * 1.4;
+      let cx = bank ? bank.cx : (i / 19 - 0.5) * 26.0 + (rand() - 0.5) * 1.4;
+      if (!bank && cx > -5.4 && cx < 6.4) {
+        cx = cx < 0.5 ? -5.6 - rand() * 3.0 : 6.6 + rand() * 3.0;
+      }
       const cz = bank ? bank.cz : -3.1 - (i % 4) * 1.9 - rand() * 1.2;
       const cy = bank ? bank.cy : floorY + 0.05 + (i % 3) * 0.28;
       const cloudMat = this.trackMat(
@@ -1203,14 +1449,18 @@ export class CinemaSetsBuilder {
     strutInst.instanceMatrix.needsUpdate = true;
     group.add(strutInst);
 
-    // Deep-Tunnel Central AI Reactor Core Spire, Base/Upper Manifolds & Containment Rings
+    // Deep-Tunnel Central AI Reactor Core Spire, Base/Upper Manifolds & Containment Rings (kinetic hoist opens tunnel on Act 5->6 exit)
+    const manifoldBaseY = floorY + 0.325;
     const baseManifold = new THREE.Mesh(
       this.trackGeo(new THREE.CylinderGeometry(0.95, 1.15, 0.65, 8)),
       gantrySteelMat
     );
     baseManifold.name = 'ReactorBaseManifold';
-    baseManifold.position.set(0.55, floorY + 0.325, -11.6);
+    baseManifold.position.set(0.55, manifoldBaseY, -11.6);
     group.add(baseManifold);
+
+    const coreHoistGroup = new THREE.Group();
+    coreHoistGroup.name = 'Act5ReactorCoreHoist';
 
     const upperCollector = new THREE.Mesh(
       this.trackGeo(new THREE.CylinderGeometry(1.08, 0.86, 0.55, 8)),
@@ -1218,7 +1468,7 @@ export class CinemaSetsBuilder {
     );
     upperCollector.name = 'ReactorUpperCollector';
     upperCollector.position.set(0.55, floorY + 5.92, -11.6);
-    group.add(upperCollector);
+    coreHoistGroup.add(upperCollector);
 
     const coreSpire = new THREE.Mesh(
       this.trackGeo(new THREE.CylinderGeometry(0.45, 0.72, 6.2, 12)),
@@ -1226,14 +1476,14 @@ export class CinemaSetsBuilder {
     );
     coreSpire.name = 'ReactorDeepCoreSpire';
     coreSpire.position.set(0.55, floorY + 3.1, -11.6);
-    group.add(coreSpire);
+    coreHoistGroup.add(coreSpire);
 
     const coreRingGeo = this.trackGeo(new THREE.TorusGeometry(1.15, 0.045, 8, 24));
     [-0.65, 0.0, 0.65, 1.30, 1.95].forEach((ry, idx) => {
       const ring = new THREE.Mesh(coreRingGeo, idx % 2 === 0 ? cyanStripMat : emberStripMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.set(0.55, ry, -11.6);
-      group.add(ring);
+      coreHoistGroup.add(ring);
       this.animatedRings.push(ring);
     });
 
@@ -1245,7 +1495,7 @@ export class CinemaSetsBuilder {
     coreGimbal.name = 'ReactorCoreGimbal';
     coreGimbal.position.set(0.55, 0.82, -11.6);
     coreGimbal.rotation.set(0.48, 0.25, -0.35);
-    group.add(coreGimbal);
+    coreHoistGroup.add(coreGimbal);
     this.animatedRings.push(coreGimbal);
 
     const coreInnerGimbal = new THREE.Mesh(
@@ -1255,7 +1505,7 @@ export class CinemaSetsBuilder {
     coreInnerGimbal.name = 'ReactorCoreInnerGimbal';
     coreInnerGimbal.position.set(0.55, 0.82, -11.6);
     coreInnerGimbal.rotation.set(-0.52, -0.30, 0.40);
-    group.add(coreInnerGimbal);
+    coreHoistGroup.add(coreInnerGimbal);
     this.animatedRings.push(coreInnerGimbal);
 
     const floorBusbarGroup = new THREE.Group();
@@ -1281,7 +1531,36 @@ export class CinemaSetsBuilder {
     const plasmaCol = new THREE.Mesh(plasmaColGeo, plasmaColMat);
     plasmaCol.name = 'ReactorPlasmaCoreColumn';
     plasmaCol.position.set(0.55, floorY + 3.1, -11.6);
-    group.add(plasmaCol);
+    coreHoistGroup.add(plasmaCol);
+    group.add(coreHoistGroup);
+
+    // Flanking Amber-Cyan Airlock Portal Pylons framing the hoisted reactor tunnel passage
+    const airlockPylonGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 4.6, 0.44));
+    const airlockTrimGeo = this.trackGeo(new THREE.BoxGeometry(0.05, 4.3, 0.08));
+    const airlockTrimMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.25,
+      })
+    );
+    for (const side of [-1, 1] as const) {
+      const pylon = new THREE.Mesh(airlockPylonGeo, gantrySteelMat);
+      pylon.name = `Act5AirlockPylon_${side > 0 ? 'R' : 'L'}`;
+      pylon.position.set(0.55 + side * 2.48, floorY + 2.3, -11.6);
+      const trim = new THREE.Mesh(airlockTrimGeo, airlockTrimMat);
+      trim.position.set(0.55 + side * 2.30, floorY + 2.3, -11.38);
+      group.add(pylon, trim);
+    }
+
+    this.act5ReactorGate = {
+      coreHoistGroup,
+      baseManifold,
+      manifoldBaseY,
+      plasmaMesh: plasmaCol,
+      plasmaMat: plasmaColMat,
+      airlockTrimMat,
+    };
 
     this.addLightShafts(group, 4, 0xf97316, [
       { x: -1.4, y: 1.9, z: -2.2, rotZ: -0.12, w: 3.4, h: 7.4, opacity: 0.18 },
@@ -1776,37 +2055,42 @@ export class CinemaSetsBuilder {
       });
 
       // 4. All-Corridor Peripheral Flank Monolith Silhouettes, Stepped Buttresses & Diagonal Volumetric God-Rays
-      const towerPlacements = [
-        { lx: -5.2, lz: -2.0, sY: 1.05 },
-        { lx: -6.4, lz: -6.2, sY: 1.28 },
-        { lx: -5.4, lz: -10.4, sY: 0.92 },
-        { lx: -6.8, lz: -14.0, sY: 1.15 },
-        { lx: 5.3, lz: -2.4, sY: 1.12 },
-        { lx: 6.5, lz: -6.6, sY: 1.32 },
-        { lx: 5.5, lz: -10.8, sY: 0.96 },
-        { lx: 6.9, lz: -14.4, sY: 1.18 },
-      ] as const;
-      towerPlacements.forEach((tp) => {
-        const tower = new THREE.Mesh(duskTowerGeo, duskTowerMat);
-        tower.position.set(midX + tp.lx, midY + tp.sY * 3.2 - 1.2, def.az + tp.lz);
-        tower.scale.set(1.0 + (Math.abs(tp.lx) - 5.2) * 0.15, tp.sY, 1.0);
-        gate.add(tower);
+      // Skip urban duskTowers on Corridor 3 (Act 4->5 Alpine Pass) so industrial pillars never slice Swiss mountain ridges
+      if (idx !== 3) {
+        const towerPlacements = [
+          { lx: -5.2, lz: -2.0, sY: 1.05 },
+          { lx: -6.4, lz: -6.2, sY: 1.28 },
+          { lx: -5.4, lz: -10.4, sY: 0.92 },
+          { lx: -6.8, lz: -14.0, sY: 1.15 },
+          { lx: 5.3, lz: -2.4, sY: 1.12 },
+          { lx: 6.5, lz: -6.6, sY: 1.32 },
+          { lx: 5.5, lz: -10.8, sY: 0.96 },
+          { lx: 6.9, lz: -14.4, sY: 1.18 },
+        ] as const;
+        towerPlacements.forEach((tp) => {
+          const tower = new THREE.Mesh(duskTowerGeo, duskTowerMat);
+          tower.position.set(midX + tp.lx, midY + tp.sY * 3.2 - 1.2, def.az + tp.lz);
+          tower.scale.set(1.0 + (Math.abs(tp.lx) - 5.2) * 0.15, tp.sY, 1.0);
+          gate.add(tower);
 
-        const trim = new THREE.Mesh(duskTowerTrimGeo, duskTowerTrimMat);
-        trim.position.set(
-          midX + tp.lx - Math.sign(tp.lx) * 0.46,
-          midY + tp.sY * 3.2 - 1.2,
-          def.az + tp.lz + 0.16
-        );
-        trim.scale.set(1, tp.sY, 1);
-        gate.add(trim);
-      });
+          const trim = new THREE.Mesh(duskTowerTrimGeo, duskTowerTrimMat);
+          trim.position.set(
+            midX + tp.lx - Math.sign(tp.lx) * 0.46,
+            midY + tp.sY * 3.2 - 1.2,
+            def.az + tp.lz + 0.16
+          );
+          trim.scale.set(1, tp.sY, 1);
+          gate.add(trim);
+        });
+      }
 
       const buttressGeo = this.trackGeo(new THREE.BoxGeometry(0.44, 3.6, 0.52));
       const buttressTrimGeo = this.trackGeo(new THREE.BoxGeometry(0.04, 3.2, 0.05));
       const buttressBandGeo = this.trackGeo(new THREE.BoxGeometry(0.48, 0.06, 0.56));
       const buttressCapGeo = this.trackGeo(new THREE.BoxGeometry(0.52, 0.08, 0.60));
-      for (const u of [0.34, 0.50, 0.68] as const) {
+      // On Act 4->5 Alpine Pass (idx === 3), stage buttresses strictly past FarAlpineRidge_Distant (Z = -69.6 -> u >= 0.80)
+      const buttressFracs = idx === 3 ? ([0.80, 0.90] as const) : ([0.34, 0.50, 0.68] as const);
+      for (const u of buttressFracs) {
         const bxBase = THREE.MathUtils.lerp(def.ax, def.bx, u);
         const byBase = THREE.MathUtils.lerp(def.ay, def.by, u);
         const bzBase = THREE.MathUtils.lerp(def.az, def.bz, u);
@@ -1854,6 +2138,190 @@ export class CinemaSetsBuilder {
     return { root, chapterGroups };
   }
 
+  /**
+   * Monotonic departure portal opening factor [0..1] for departing Act `actIndex` (0..4):
+   * stays 0 while stationary on Act `actIndex`, smoothly ramps to 1 well before the companion
+   * reaches the rear architectural threshold, and stays 1 once `stIdx > actIndex` so the
+   * doorway never closes on the trailing camera.
+   */
+  public computeDepartureGateOpen(
+    actIndex: number,
+    scrollProgress: number,
+    isReducedMotion: boolean
+  ): number {
+    const { stIdx, w } = getCanonicalStationProgress(scrollProgress);
+    if (stIdx < actIndex) return 0;
+    if (stIdx > actIndex) return 1;
+    if (isReducedMotion) return w > 0.01 ? 1 : 0;
+    return THREE.MathUtils.smoothstep(w, 0.01, 0.28);
+  }
+
+  private updateArchitecturalDepartureGates(
+    scrollProgress: number,
+    isReducedMotion: boolean
+  ): void {
+    const d = this.gateScratchDummy;
+
+    // Act 1 -> 2: Kinetic Apse Monolith Parting Gateway
+    if (this.act1ApseGate) {
+      const g = this.act1ApseGate;
+      const open1 = this.computeDepartureGateOpen(0, scrollProgress, isReducedMotion);
+      g.portalFrame.visible = open1 > 0.01;
+      g.portalFrameMat.opacity = 0.72 * open1;
+      if (Math.abs(open1 - g.lastOpen) > 1e-4) {
+        g.lastOpen = open1;
+        const shiftByIdx: Record<number, number> = {
+          5: -0.14,
+          6: -0.24,
+          7: -0.30,
+          8: 0.28,
+          9: 0.16,
+        };
+        for (const [idxStr, deltaRad] of Object.entries(shiftByIdx)) {
+          const i = Number(idxStr);
+          const baseAngle = g.baseAngles[i]!;
+          const angle = baseAngle + deltaRad * open1;
+          const x = g.centerX + Math.sin(angle) * g.apseRadius;
+          const z = g.centerZ - Math.cos(angle) * g.apseRadius;
+          const yaw = -angle;
+
+          d.position.set(x, g.floorY + 3.08, z);
+          d.rotation.set(0, yaw, 0);
+          d.scale.set(1, 1, 1);
+          d.updateMatrix();
+          g.monolithInst.setMatrixAt(i, d.matrix);
+
+          d.position.set(
+            g.centerX + Math.sin(angle) * (g.apseRadius - 0.155),
+            g.floorY + 3.05,
+            g.centerZ - Math.cos(angle) * (g.apseRadius - 0.155)
+          );
+          d.updateMatrix();
+          g.trimInst.setMatrixAt(i, d.matrix);
+
+          d.position.set(
+            g.centerX + Math.sin(angle) * (g.apseRadius - 0.24),
+            g.floorY - 0.005,
+            g.centerZ - Math.cos(angle) * (g.apseRadius - 0.24)
+          );
+          d.updateMatrix();
+          g.washInst.setMatrixAt(i, d.matrix);
+        }
+        g.monolithInst.instanceMatrix.needsUpdate = true;
+        g.trimInst.instanceMatrix.needsUpdate = true;
+        g.washInst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Act 2 -> 3: Sliding Cathedral Archive Bookcase Doors (bays 9..11 left, 12..14 right)
+    if (this.act2LibraryGate) {
+      const g = this.act2LibraryGate;
+      const open2 = this.computeDepartureGateOpen(1, scrollProgress, isReducedMotion);
+      if (Math.abs(open2 - g.lastOpen) > 1e-4) {
+        g.lastOpen = open2;
+        for (let i = 9; i <= 14; i++) {
+          const base = g.bays[i]!;
+          const dir = i <= 11 ? -1 : 1;
+          const angle = base.baseAngle + dir * 0.50 * open2;
+          const radius = base.baseRadius + 0.55 * open2;
+          const rotY = -angle;
+          const tangentX = Math.cos(angle);
+          const tangentZ = Math.sin(angle);
+
+          d.position.set(Math.sin(angle) * radius, g.floorY + 2.7, -2.2 - Math.cos(angle) * radius);
+          d.rotation.set(0, rotY, 0);
+          d.scale.set(1, 1, 1);
+          d.updateMatrix();
+          g.bayInst.setMatrixAt(i, d.matrix);
+
+          d.position.set(
+            Math.sin(angle + g.halfStep) * (radius - 0.24),
+            g.floorY + 2.65,
+            -2.2 - Math.cos(angle + g.halfStep) * (radius - 0.24)
+          );
+          d.rotation.set(0, -(angle + g.halfStep), 0);
+          d.updateMatrix();
+          g.pilasterInst.setMatrixAt(i, d.matrix);
+
+          for (let tier = 0; tier < 4; tier++) {
+            d.position.set(
+              Math.sin(angle) * (radius - 0.26),
+              g.floorY + 0.85 + tier * 1.25,
+              -2.2 - Math.cos(angle) * (radius - 0.26)
+            );
+            d.rotation.set(0, rotY, 0);
+            d.scale.set(1, 1, 1);
+            d.updateMatrix();
+            g.warmInst.setMatrixAt(i * 4 + tier, d.matrix);
+
+            if (tier < 3) {
+              for (let bSlot = 0; bSlot < 3; bSlot++) {
+                const slotOff = (bSlot - 1) * 0.34;
+                d.position.set(
+                  Math.sin(angle) * (radius - 0.24) + tangentX * slotOff,
+                  g.floorY + 1.08 + tier * 1.25,
+                  -2.2 - Math.cos(angle) * (radius - 0.24) + tangentZ * slotOff
+                );
+                d.rotation.set(0, rotY, 0);
+                d.scale.set(1.0, 0.85 + ((i + tier + bSlot) % 3) * 0.14, 1.0);
+                d.updateMatrix();
+                g.spineInst.setMatrixAt(i * 9 + tier * 3 + bSlot, d.matrix);
+              }
+            }
+          }
+        }
+        g.bayInst.instanceMatrix.needsUpdate = true;
+        g.pilasterInst.instanceMatrix.needsUpdate = true;
+        g.warmInst.instanceMatrix.needsUpdate = true;
+        g.spineInst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Act 3 -> 4: Theatrical Fly-Rig Keynote Backdrop Hoist clearing the Vomitory Tunnel
+    if (this.act3KeynoteGate) {
+      const g = this.act3KeynoteGate;
+      const open3 = this.computeDepartureGateOpen(2, scrollProgress, isReducedMotion);
+      g.mesh.position.y = g.baseY + open3 * 3.8;
+      g.mat.opacity = g.baseOpacity * (1 - open3);
+      g.mesh.visible = open3 < 0.99;
+    }
+
+    // Act 5 -> 6: Reactor Deep Core Containment Hoist & Lower Manifold Retraction
+    if (this.act5ReactorGate) {
+      const g = this.act5ReactorGate;
+      const open5 = this.computeDepartureGateOpen(4, scrollProgress, isReducedMotion);
+      g.coreHoistGroup.position.y = open5 * 4.8;
+      g.baseManifold.position.y = g.manifoldBaseY - open5 * 0.85;
+      g.plasmaMat.opacity = 0.42 * (1 - open5);
+      g.plasmaMesh.visible = open5 < 0.98;
+      g.airlockTrimMat.opacity = 0.25 + open5 * 0.65;
+    }
+  }
+
+  private updateAct4SunriseFade(scrollProgress: number, isReducedMotion: boolean): void {
+    if (!this.act4SunriseGate) return;
+    const g = this.act4SunriseGate;
+    const { stIdx, w } = getCanonicalStationProgress(scrollProgress);
+    let visAlpha = 1.0;
+    if (stIdx > 3) {
+      visAlpha = 0.0;
+    } else if (stIdx === 3) {
+      visAlpha = isReducedMotion
+        ? (w > 0.18 ? 0.0 : 1.0)
+        : 1.0 - THREE.MathUtils.smoothstep(w, 0.18, 0.72);
+    }
+    g.group.visible = visAlpha > 0.01;
+    g.mistMesh.visible = visAlpha > 0.01;
+    g.mistMat.opacity = g.mistBaseOpacity * visAlpha;
+    for (const item of g.fadeItems) {
+      if (item.isAnimatedRing) {
+        item.mat.opacity = item.mat.opacity * visAlpha;
+      } else {
+        item.mat.opacity = item.baseOpacity * visAlpha;
+      }
+    }
+  }
+
   public update(elapsedTime: number, isReducedMotion: boolean, scrollProgress: number = 0): void {
     // Gate Inter-Act Architectural Portals strictly inside mid-flight corridors (never clutters act stations)
     const EDGE_BELL = Math.sin(0.04 * Math.PI);
@@ -1874,6 +2342,9 @@ export class CinemaSetsBuilder {
         portal.group.position.y = isReducedMotion ? -1.45 : -1.45 - (1.0 - fade) * 0.18;
       }
     }
+
+    // Drive monotonic kinetic departure portals across Acts 1, 2, 3, and 5
+    this.updateArchitecturalDepartureGates(scrollProgress, isReducedMotion);
 
     if (!isReducedMotion) {
       for (const shard of this.corridorShards) {
@@ -1897,7 +2368,10 @@ export class CinemaSetsBuilder {
       }
     }
 
-    if (isReducedMotion) return;
+    if (isReducedMotion) {
+      this.updateAct4SunriseFade(scrollProgress, true);
+      return;
+    }
 
     for (const cloud of this.cloudSeaMeshes) {
       cloud.mesh.position.x = cloud.baseX + Math.sin(elapsedTime * cloud.speed + cloud.phase) * 1.15;
@@ -1910,6 +2384,9 @@ export class CinemaSetsBuilder {
         mat.opacity = 0.72 + Math.sin(elapsedTime * 1.8 + i * 0.9) * 0.18;
       }
     }
+
+    // Apply Act 4 sunrise fade after animatedRings pulse so sunrise rings never pop back in during Act 4->5 transit
+    this.updateAct4SunriseFade(scrollProgress, false);
 
     for (const shaft of this.lightShaftMeshes) {
       const mat = shaft.mesh.material as THREE.MeshBasicMaterial;
@@ -1971,6 +2448,11 @@ export class CinemaSetsBuilder {
     this.lightShaftMeshes = [];
     this.spotlightPodsInst = null;
     this.act1StudioMaterials = [];
+    this.act1ApseGate = null;
+    this.act2LibraryGate = null;
+    this.act3KeynoteGate = null;
+    this.act4SunriseGate = null;
+    this.act5ReactorGate = null;
     this.act6EclipseMats = [];
     this.act6CoronaMat = null;
     this.sunHaloMesh = null;

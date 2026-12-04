@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as THREE from 'three';
+import { createGltfLoader } from '../graphics/core/gltfLoader';
 
 interface GltfAccessor {
   bufferView?: number;
@@ -667,6 +669,103 @@ describe('Shipped Binary GLB Contract Verification', () => {
       const minT = Math.min(...anim!.samplers.map((s) => accessors[s.input]?.min?.[0] ?? 0));
       const maxT = Math.max(...anim!.samplers.map((s) => accessors[s.input]?.max?.[0] ?? 0));
       expect(maxT - minT, `Clip "${name}" duration mismatch`).toBeCloseTo(durationSec, 1);
+    }
+  });
+
+  it('guarantees unobstructed walkable rear exit corridors in shipped Acts 2–5 diorama GLBs (zero wall/ledge/console/mountain clipping)', async () => {
+    const loader = await createGltfLoader();
+    const corridorChecks: Array<{
+      file: string;
+      zRearThreshold: number;
+      minHeightY: number;
+      maxHeightY: number;
+      lanes: Array<{ label: string; centerX: number; halfWidth: number }>;
+    }> = [
+      {
+        file: 'props/act2_academy.glb',
+        zRearThreshold: -1.6,
+        minHeightY: 0.14,
+        maxHeightY: 1.72,
+        lanes: [{ label: 'companion', centerX: 0.83, halfWidth: 0.72 }],
+      },
+      {
+        file: 'props/act3_crucible.glb',
+        zRearThreshold: -1.6,
+        minHeightY: 0.14,
+        maxHeightY: 1.72,
+        lanes: [{ label: 'companion', centerX: 0.87, halfWidth: 0.72 }],
+      },
+      {
+        file: 'props/act4_summit.glb',
+        zRearThreshold: -1.35,
+        minHeightY: 0.14,
+        maxHeightY: 3.1,
+        lanes: [
+          { label: 'companion', centerX: 1.2, halfWidth: 0.72 },
+          { label: 'camera', centerX: -0.62, halfWidth: 0.45 },
+        ],
+      },
+      {
+        file: 'props/act5_frontier.glb',
+        zRearThreshold: -1.6,
+        minHeightY: 0.14,
+        maxHeightY: 1.72,
+        lanes: [{ label: 'companion', centerX: 0.91, halfWidth: 0.72 }],
+      },
+    ];
+
+    const vA = new THREE.Vector3();
+    const vB = new THREE.Vector3();
+    const vC = new THREE.Vector3();
+    const tri = new THREE.Triangle();
+    const triBox = new THREE.Box3();
+    const laneBox = new THREE.Box3();
+
+    for (const check of corridorChecks) {
+      const fullPath = path.join(PUBLIC_MODELS_DIR, check.file);
+      const rawBuf = fs.readFileSync(fullPath);
+      const arrayBuf = new Uint8Array(rawBuf).buffer;
+      const gltf = await loader.parseAsync(arrayBuf, '');
+      gltf.scene.updateMatrixWorld(true);
+
+      const violations: string[] = [];
+      gltf.scene.traverse((obj) => {
+        if (violations.length >= 5) return;
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+        const pos = mesh.geometry.getAttribute('position');
+        if (!pos || pos.count < 3) return;
+        const idx = mesh.geometry.getIndex();
+        const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+
+        for (let t = 0; t < triCount; t++) {
+          const i0 = idx ? idx.getX(t * 3) : t * 3;
+          const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+          const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+          vA.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
+          vB.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
+          vC.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+          triBox.makeEmpty().expandByPoint(vA).expandByPoint(vB).expandByPoint(vC);
+
+          for (const lane of check.lanes) {
+            laneBox.min.set(lane.centerX - lane.halfWidth, check.minHeightY, -20.0);
+            laneBox.max.set(lane.centerX + lane.halfWidth, check.maxHeightY, check.zRearThreshold);
+            if (!laneBox.intersectsBox(triBox)) continue;
+            tri.set(vA, vB, vC);
+            if (laneBox.intersectsTriangle(tri)) {
+              violations.push(
+                `${mesh.name || mesh.parent?.name || 'mesh'} [${lane.label}] tri@(${vA.x.toFixed(2)}, ${vA.y.toFixed(2)}, ${vA.z.toFixed(2)})`
+              );
+              if (violations.length >= 5) return;
+            }
+          }
+        }
+      });
+
+      expect(
+        violations,
+        `${check.file} has solid GLB geometry intruding into rear exit corridor: ${violations.join('; ')}`
+      ).toEqual([]);
     }
   });
 });

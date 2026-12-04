@@ -637,6 +637,67 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
     });
     const act6Shot = await takeScreenshot('real_screen_act6_portal.png');
 
+    // 6b. Multi-Transition Architectural Portal & Kinetic Gate Verification (Acts 2->3, 3->4, 4->5, 5->6)
+    const transitionPortalMetrics: Array<{
+      name: string;
+      sp: number;
+      avatarZ: number;
+      companionClip: string | null;
+      portalOpenOk: boolean;
+    }> = [];
+    const extraTransitions = [
+      { name: 'real_screen_act2_to_3_transition.png', sp: 0.319, check: 'act2' },
+      { name: 'real_screen_act3_to_4_transition.png', sp: 0.514, check: 'act3' },
+      { name: 'real_screen_act4_to_5_transition.png', sp: 0.720, check: 'act4' },
+      { name: 'real_screen_act5_to_6_transition.png', sp: 0.922, check: 'act5' },
+    ] as const;
+    for (const tr of extraTransitions) {
+      await send('Runtime.evaluate', {
+        awaitPromise: true,
+        expression: `(async () => {
+          const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          window.scrollTo({ top: Math.round(maxScroll * ${tr.sp}), behavior: 'instant' });
+          window.dispatchEvent(new Event('scroll'));
+          await new Promise((r) => setTimeout(r, 120));
+        })()`,
+      });
+      await settleRenderFrames(35);
+      const trEval = await send('Runtime.evaluate', {
+        expression: `(() => {
+          const sc = window.__sceneController;
+          const scene = sc.getScene();
+          const avatarZ = sc.getAvatarRig().position.z;
+          const companionClip = sc.getCompanionActiveClip();
+          let portalOpenOk = false;
+          if ('${tr.check}' === 'act2') {
+            portalOpenOk = Boolean(scene.getObjectByName('Act2CathedralPortalFrame'));
+          } else if ('${tr.check}' === 'act3') {
+            const screen = scene.getObjectByName('ArenaKeynoteBackdropFrame');
+            portalOpenOk = Boolean(scene.getObjectByName('Act3VomitoryPortalFrame')) && (!screen || !screen.visible || screen.position.y > 3.0);
+          } else if ('${tr.check}' === 'act4') {
+            portalOpenOk = Boolean(scene.getObjectByName('FarAlpineRidge_Near_L')) && Boolean(scene.getObjectByName('FarAlpineRidge_Near_R'));
+          } else if ('${tr.check}' === 'act5') {
+            const hoist = scene.getObjectByName('Act5ReactorCoreHoist');
+            const manifold = scene.getObjectByName('ReactorBaseManifold');
+            portalOpenOk = Boolean(hoist && hoist.position.y > 4.0) && Boolean(manifold && manifold.position.y < -1.8);
+          }
+          return { avatarZ, companionClip, portalOpenOk };
+        })()`,
+        returnByValue: true,
+      });
+      await takeScreenshot(tr.name);
+      const val = trEval?.result?.value as { avatarZ: number; companionClip: string | null; portalOpenOk: boolean } | undefined;
+      if (val) {
+        transitionPortalMetrics.push({
+          name: tr.name,
+          sp: tr.sp,
+          avatarZ: val.avatarZ,
+          companionClip: val.companionClip,
+          portalOpenOk: val.portalOpenOk,
+        });
+      }
+    }
+
     // Interactive regression checks in live Chromium D3D11 (after clean desktop captures):
     // 1. Act 5 Dock [Explode Strata] toggles Act 5 Frontier (NOT off-screen Act 1)
     const act5DockMetrics = await send('Runtime.evaluate', {
@@ -2764,6 +2825,7 @@ async function verifyRealScreenViaCDP(browserPath: string, targetUrl: string, ou
       act4Metrics: act4Metrics?.result?.value,
       act5Metrics: act5Metrics?.result?.value,
       act6Metrics: act6Metrics?.result?.value,
+      transitionPortalMetrics,
       act5DockMetrics: act5DockMetrics?.result?.value,
       subtargetPoseMetrics: subtargetPoseMetrics?.result?.value,
       shortDesktopMetrics: shortDesktopMetrics?.result?.value,
@@ -2925,6 +2987,15 @@ describe('Real Screen Browser Verification & Visual Kinematics', () => {
       // Verify DEF-11: Act 6 navbar active indicator correctly highlights 06. Interests & Approach
       if (results.act6Metrics && results.act6Metrics.activeNavLabel) {
         expect(results.act6Metrics.activeNavLabel).toBe('06. Interests & Approach');
+      }
+
+      // Verify all 4 remaining inter-act architectural portals & kinetic gates open cleanly during transit
+      if (results.transitionPortalMetrics) {
+        expect(results.transitionPortalMetrics.length).toBe(4);
+        for (const tr of results.transitionPortalMetrics) {
+          expect(tr.companionClip, `${tr.name} should play Walk_Forward`).toBe('Walk_Forward');
+          expect(tr.portalOpenOk, `${tr.name} architectural portal/gate should be open`).toBe(true);
+        }
       }
 
       if (results.act5DockMetrics) {

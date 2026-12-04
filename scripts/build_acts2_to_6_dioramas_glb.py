@@ -387,16 +387,42 @@ def build_act2_academy():
             mat_idx=2,
             rot_euler=(0.0, 0.0, sp_ang),
         )
-    # Two subdued stepped circular museum amphitheater ledges (obsidian basalt + warm travertine, open vista behind center)
+    # Two subdued stepped circular museum amphitheater ledges split cleanly around the central exit portal
     for tier_i, (tr_in, tr_out, tr_z) in enumerate([
         (3.25, 3.85, 0.22),
         (3.85, 4.45, 0.46),
     ]):
-        add_ring_part(bm, (tr_in + tr_out) * 0.5, (tr_out - tr_in) * 0.5, tr_z, 48, Vector((0.35, 0.0, tr_z * 0.5 - 0.08)), mat_idx=1 if tier_i == 0 else 3, arc_angle=math.pi * 0.88, rot_euler=(0, 0, math.pi * 0.06))
-        add_ring_part(bm, tr_in + 0.02, 0.016, 0.014, 48, Vector((0.35, 0.0, tr_z - 0.075)), mat_idx=2, arc_angle=math.pi * 0.88, rot_euler=(0, 0, math.pi * 0.06))
+        for start_deg, arc_deg in ((10.8, 49.2), (118.0, 51.2)):
+            add_ring_part(
+                bm,
+                (tr_in + tr_out) * 0.5,
+                (tr_out - tr_in) * 0.5,
+                tr_z,
+                24,
+                Vector((0.35, 0.0, tr_z * 0.5 - 0.08)),
+                mat_idx=1 if tier_i == 0 else 3,
+                arc_angle=math.radians(arc_deg),
+                rot_euler=(0, 0, math.radians(start_deg)),
+            )
+            add_ring_part(
+                bm,
+                tr_in + 0.02,
+                0.016,
+                0.014,
+                24,
+                Vector((0.35, 0.0, tr_z - 0.075)),
+                mat_idx=2,
+                arc_angle=math.radians(arc_deg),
+                rot_euler=(0, 0, math.radians(start_deg)),
+            )
 
-    # Six monolithic travertine & mahogany museum archive piers with recessed book-tier rows & brass cornice caps
-    for ang_deg in (36.0, 54.0, 72.0, 108.0, 126.0, 144.0):
+    # Flush travertine & antique-brass central threshold runner leading onto the Act 2->3 Skybridge
+    add_box_part(bm, 2.40, 2.80, 0.016, Vector((0.65, 3.85, -0.068)), mat_idx=3)
+    for runner_side in (-1.16, 1.16):
+        add_box_part(bm, 0.024, 2.78, 0.020, Vector((0.65 + runner_side, 3.85, -0.064)), mat_idx=2)
+
+    # Six monolithic travertine & mahogany museum archive piers framing the central 3.8m portal opening
+    for ang_deg in (24.0, 40.0, 56.0, 122.0, 138.0, 154.0):
         ang_w = math.radians(ang_deg)
         r_w = 4.05
         wx = 0.35 + math.cos(ang_w) * r_w
@@ -606,14 +632,19 @@ def build_act3_crucible():
     add_ring_part(bm, 2.52, 0.016, 0.012, 64, Vector((0.15, 0.0, 0.006)), mat_idx=1)
     add_ring_part(bm, 2.06, 0.014, 0.012, 64, Vector((0.15, 0.0, 0.008)), mat_idx=1)
     add_ring_part(bm, 1.45, 0.012, 0.010, 64, Vector((0.15, 0.0, 0.008)), mat_idx=1)
-    # Grounded semicircular stepped travertine-and-obsidian museum rotunda parapet
-    add_ring_part(bm, 3.45, 0.44, 0.16, 56, Vector((0.15, 0.0, -0.02)), mat_idx=0, arc_angle=math.pi * 0.86, rot_euler=(0, 0, math.pi * 0.07))
-    add_ring_part(bm, 3.96, 0.44, 0.56, 56, Vector((0.15, 0.0, 0.22)), mat_idx=2, arc_angle=math.pi * 0.84, rot_euler=(0, 0, math.pi * 0.08))
-    add_ring_part(bm, 3.74, 0.020, 0.020, 56, Vector((0.15, 0.0, 0.51)), mat_idx=1, arc_angle=math.pi * 0.84, rot_euler=(0, 0, math.pi * 0.08))
-    add_ring_part(bm, 4.18, 0.024, 0.024, 56, Vector((0.15, 0.0, 0.51)), mat_idx=1, arc_angle=math.pi * 0.84, rot_euler=(0, 0, math.pi * 0.08))
-    # 12 sculpted multi-tiered tapered acoustic louver ribs with angled alabaster diffusers & gold light channels
-    for fi in range(12):
-        ang_f = math.radians(22.0 + (fi / 11.0) * 136.0)
+    # Grounded semicircular stepped travertine-and-obsidian museum rotunda parapet split around central vomitory exit
+    for start_deg, arc_deg in ((12.6, 43.4), (122.0, 45.4)):
+        add_ring_part(bm, 3.45, 0.44, 0.16, 28, Vector((0.15, 0.0, -0.02)), mat_idx=0, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+        add_ring_part(bm, 3.96, 0.44, 0.56, 28, Vector((0.15, 0.0, 0.22)), mat_idx=2, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+        add_ring_part(bm, 3.74, 0.020, 0.020, 28, Vector((0.15, 0.0, 0.51)), mat_idx=1, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+        add_ring_part(bm, 4.18, 0.024, 0.024, 28, Vector((0.15, 0.0, 0.51)), mat_idx=1, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+    # Flush brushed-gold backstage threshold guide lines framing the central vomitory exit aisle
+    for aisle_x in (-0.35, 1.95):
+        add_box_part(bm, 0.024, 2.65, 0.014, Vector((aisle_x, 3.95, -0.090)), mat_idx=1)
+    # 12 sculpted multi-tiered tapered acoustic louver ribs arranged as 6 right-wing + 6 left-wing flanking the vomitory
+    rib_angles_deg = (18.0, 25.2, 32.4, 39.6, 46.8, 54.0, 124.0, 131.2, 138.4, 145.6, 152.8, 160.0)
+    for fi, ang_deg in enumerate(rib_angles_deg):
+        ang_f = math.radians(ang_deg)
         rot_f = (0, 0, ang_f)
         # Rear stepped slate structural spine
         fx_sp = 0.15 + math.cos(ang_f) * 4.24
@@ -754,38 +785,49 @@ def build_act4_summit():
     add_ring_part(bm, 2.62, 0.012, 0.012, 64, Vector((0.85, 0.0, 0.002)), mat_idx=2)
     add_ring_part(bm, 2.02, 0.010, 0.010, 48, Vector((0.65, 0.15, 0.062)), mat_idx=2)
     add_ring_part(bm, 1.26, 0.010, 0.010, 48, Vector((0.45, 0.25, 0.122)), mat_idx=2)
-    # Sleek double-rail 0.42m dark stone & museum-bronze perimeter curb
-    add_ring_part(bm, 4.92, 0.020, 0.022, 64, Vector((0.65, 0.25, 0.34)), mat_idx=2, arc_angle=math.pi * 1.12, rot_euler=(0, 0, -math.pi * 0.06))
-    add_ring_part(bm, 4.92, 0.012, 0.014, 64, Vector((0.65, 0.25, 0.20)), mat_idx=2, arc_angle=math.pi * 1.12, rot_euler=(0, 0, -math.pi * 0.06))
-    for st_i in range(13):
-        ang_st = math.radians(-8.0 + (st_i / 12.0) * 196.0)
+    # Sleek double-rail 0.42m dark stone & museum-bronze perimeter curb split cleanly around the Alpine Mountain Pass
+    for start_deg, arc_deg in ((-10.8, 78.8), (116.0, 74.8)):
+        add_ring_part(bm, 4.92, 0.020, 0.022, 32, Vector((0.65, 0.25, 0.34)), mat_idx=2, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+        add_ring_part(bm, 4.92, 0.012, 0.014, 32, Vector((0.65, 0.25, 0.20)), mat_idx=2, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+    for ang_deg in (-8.0, 7.2, 22.4, 37.6, 52.8, 68.0, 116.0, 130.4, 144.8, 159.2, 173.6, 188.0):
+        ang_st = math.radians(ang_deg)
         st_x = 0.65 + math.cos(ang_st) * 4.92
         st_y = 0.25 + math.sin(ang_st) * 4.92
         add_box_part(bm, 0.045, 0.045, 0.42, Vector((st_x, st_y, 0.12)), mat_idx=0, rot_euler=(0, 0, ang_st + math.pi / 2))
+    # Twin gold-capped Alpine Pass Gate Bollards flanking the 4.0m Skybridge mountain pass departure
+    for gate_deg in (68.0, 116.0):
+        g_ang = math.radians(gate_deg)
+        gx = 0.65 + math.cos(g_ang) * 4.92
+        gy = 0.25 + math.sin(g_ang) * 4.92
+        g_rot = (0, 0, g_ang + math.pi / 2)
+        add_box_part(bm, 0.13, 0.13, 0.56, Vector((gx, gy, 0.19)), mat_idx=0, rot_euler=g_rot)
+        add_box_part(bm, 0.16, 0.16, 0.05, Vector((gx, gy, 0.495)), mat_idx=2, rot_euler=g_rot)
     finalize_bmesh_object(bm, "SM_Island_Act4", [m_gneiss, m_snow, m_gold], bevel_width=0.006)
 
-    # 2. SM_Mount_Pilatus_Massif (Wide Panoramic 9-Peak Sculpted Swiss Alpine Mountain Range w/ Central Sunrise Saddle at X = -0.35)
+    # 2. SM_Mount_Pilatus_Massif (Panoramic 9-Peak Sculpted Swiss Alpine Mountain Range framing a 3.3m Walkable Alpine Pass X in [-1.19, +2.14])
     # Strictly preserves 2 materials (M_Alpine_Gneiss_Stone & M_Alpine_Snow_Marble), snow_min > 0.45m, crest > 1.8m
     bm_mtn = bmesh.new()
     alpine_peaks = [
+        # --- Western Pilatus Massif (strictly X <= -1.19, clear of camera & Skybridge pass) ---
         # Far-left Western Glacier Massif
-        (Vector((-3.60, 2.40, 0.04)), 1.55, 0.92, 2.18, (0.24, 0.12), math.radians(22.0), 0.58, 0.3),
+        (Vector((-5.20, 2.50, 0.04)), 1.35, 0.88, 2.22, (0.20, 0.10), math.radians(18.0), 0.58, 0.3),
         # Left Oberhaupt Interlocking Ridge
-        (Vector((-2.35, 2.35, 0.04)), 1.52, 0.90, 2.46, (0.20, 0.08), math.radians(15.0), 0.54, 1.1),
-        # Left Esel Ridge Spire (parted left to open the central X=-0.35 sunrise saddle)
-        (Vector((-1.32, 2.55, 0.06)), 1.48, 0.92, 2.66, (0.12, 0.06), math.radians(10.0), 0.50, 2.0),
-        # Foreground Left Spur (dark gneiss granite framing Pin 01 Schaan HQ Pitch Console cleanly)
-        (Vector((-1.58, 1.48, 0.06)), 0.84, 0.50, 1.16, (0.14, 0.06), math.radians(22.0), 0.68, 0.7),
-        # Central Tomlishorn Dominant Broad Swiss Massif (shifted right of saddle X=-0.35, 2.98m crest)
-        (Vector((0.52, 2.82, 0.06)), 1.82, 1.08, 2.98, (0.10, -0.05), math.radians(-6.0), 0.48, 3.1),
-        # Mid-Right Kulm Summit Crest
-        (Vector((1.65, 2.52, 0.06)), 1.65, 0.96, 2.62, (-0.16, 0.06), math.radians(-14.0), 0.52, 4.4),
-        # Foreground Right Spur
-        (Vector((1.65, 1.36, 0.06)), 0.86, 0.50, 1.16, (-0.14, 0.05), math.radians(-26.0), 0.60, 5.2),
+        (Vector((-4.05, 2.55, 0.04)), 1.35, 0.90, 2.58, (0.16, 0.08), math.radians(12.0), 0.54, 1.1),
+        # Dominant Tomlishorn Swiss Massif (2.98m snow-capped crest framing left flank of Alpine Pass)
+        (Vector((-2.95, 2.85, 0.06)), 1.32, 0.96, 2.98, (-0.08, 0.04), math.radians(8.0), 0.48, 3.1),
+        # Inner Esel Shoulder Spire (cleanly flanking west cliff wall of pass)
+        (Vector((-2.35, 2.40, 0.05)), 0.88, 0.72, 2.28, (-0.08, 0.04), math.radians(6.0), 0.52, 2.0),
+        # Foreground West Spur (dark gneiss granite behind Schaan HQ Pitch Console)
+        (Vector((-2.30, 1.55, 0.05)), 0.78, 0.48, 1.18, (-0.06, 0.04), math.radians(14.0), 0.68, 0.7),
+        # --- Eastern Pilatus Massif (strictly X >= +2.14, clear of companion & Skybridge pass) ---
+        # Kulm East Summit Crest (2.72m snow-capped peak framing right flank of Alpine Pass)
+        (Vector((3.75, 2.75, 0.06)), 1.22, 0.94, 2.72, (0.10, 0.04), math.radians(-10.0), 0.50, 4.4),
+        # Foreground East Crag (flanking right side of pass entrance)
+        (Vector((3.18, 1.55, 0.05)), 0.78, 0.48, 1.22, (0.08, 0.04), math.radians(-18.0), 0.60, 5.2),
         # Right Matthorn Alpine Massif
-        (Vector((2.78, 2.32, 0.04)), 1.60, 0.94, 2.36, (-0.22, 0.08), math.radians(-20.0), 0.56, 6.1),
+        (Vector((4.75, 2.50, 0.04)), 1.28, 0.88, 2.42, (0.16, 0.08), math.radians(-16.0), 0.56, 6.1),
         # Far-right East Ridge Buttress
-        (Vector((3.88, 2.40, 0.04)), 1.58, 0.92, 2.05, (-0.26, 0.10), math.radians(-30.0), 0.58, 7.3),
+        (Vector((5.65, 2.45, 0.04)), 1.22, 0.86, 2.10, (0.20, 0.08), math.radians(-24.0), 0.58, 7.3),
     ]
     for p_center, rx, ry, h, crest_off, r_ang, s_ratio, p_seed in alpine_peaks:
         add_alpine_peak(
@@ -912,12 +954,14 @@ def build_act5_frontier():
     add_ring_part(bm, 1.65, 0.010, 0.010, 64, Vector((1.35, 0.0, 0.002)), mat_idx=2)
     add_ring_part(bm, 3.65, 0.016, 0.012, 64, Vector((1.15, 0.0, -0.105)), mat_idx=1)
     add_ring_part(bm, 4.95, 0.018, 0.014, 64, Vector((1.15, 0.0, -0.105)), mat_idx=2)
-    # Low Curved AI Telemetry Console Arc behind Zachary (waist height Z = 0.0 .. 0.76m)
-    add_ring_part(bm, 2.65, 0.24, 0.74, 48, Vector((1.15, 0.0, 0.28)), mat_idx=0, arc_angle=math.pi * 0.56, rot_euler=(0, 0, math.pi * 0.22))
-    add_ring_part(bm, 2.65, 0.26, 0.03, 48, Vector((1.15, 0.0, 0.66)), mat_idx=1, arc_angle=math.pi * 0.56, rot_euler=(0, 0, math.pi * 0.22))
-    add_ring_part(bm, 2.40, 0.018, 0.024, 48, Vector((1.15, 0.0, 0.60)), mat_idx=2, arc_angle=math.pi * 0.54, rot_euler=(0, 0, math.pi * 0.23))
-    # Rear grounded stone-and-titanium plinth ring + 6 vertical monolithic compute steles rising cleanly from it
-    add_ring_part(bm, 3.95, 0.34, 0.18, 48, Vector((1.15, 0.0, -0.02)), mat_idx=0, arc_angle=math.pi * 0.84, rot_euler=(0, 0, math.pi * 0.08))
+    # Split Curved AI Telemetry Console Wings flanking the central 3.4m Reactor Tunnel Aisle (waist height Z = 0.0 .. 0.76m)
+    for start_deg, arc_deg in ((18.0, 34.0), (142.0, 32.0)):
+        add_ring_part(bm, 2.65, 0.24, 0.74, 24, Vector((1.15, 0.0, 0.28)), mat_idx=0, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+        add_ring_part(bm, 2.65, 0.26, 0.03, 24, Vector((1.15, 0.0, 0.66)), mat_idx=1, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
+        add_ring_part(bm, 2.40, 0.018, 0.024, 24, Vector((1.15, 0.0, 0.60)), mat_idx=2, arc_angle=math.radians(arc_deg - 2.0), rot_euler=(0, 0, math.radians(start_deg + 1.0)))
+    # Rear grounded stone-and-titanium plinth wings split cleanly around the central corridor + 6 vertical monolithic compute steles
+    for start_deg, arc_deg in ((14.0, 46.0), (126.0, 46.0)):
+        add_ring_part(bm, 3.95, 0.34, 0.18, 24, Vector((1.15, 0.0, -0.02)), mat_idx=0, arc_angle=math.radians(arc_deg), rot_euler=(0, 0, math.radians(start_deg)))
     for si, ang_deg in enumerate((22.0, 38.0, 54.0, 132.0, 148.0, 164.0)):
         ang_s = math.radians(ang_deg)
         r_s = 3.95
@@ -1248,6 +1292,10 @@ def render_6act_contact_sheet():
                 dst_start = ((qy + row) * (w * 3) + qx) * 4
                 sheet_px[dst_start : dst_start + w * 4] = src_px[src_start : src_start + w * 4]
             bpy.data.images.remove(img)
+            try:
+                os.remove(p)
+            except OSError:
+                pass
         sheet.pixels[:] = sheet_px
         sheet_out = os.path.join(SCREENSHOT_DIR, "diorama_6act_contact_sheet.png")
         sheet.filepath_raw = sheet_out
